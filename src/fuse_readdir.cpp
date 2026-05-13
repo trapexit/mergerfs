@@ -100,9 +100,7 @@ _handle_ENOENT(const fuse_file_info_t *ffi_,
   strncpy(de.d_name,msg,(sizeof(msg) - 1));
   de.d_reclen = sizeof(de);
 
-  fuse_dirents_add(buf_,&de,(sizeof(msg) - 1));
-
-  return 0;
+  return fuse_dirents_add(buf_,&de,(sizeof(msg) - 1));
 }
 
 int

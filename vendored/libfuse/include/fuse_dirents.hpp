@@ -36,13 +36,20 @@ struct fuse_dirents_t
   kvec_t(uint32_t) offs;
 };
 
+/* A failed add preserves entries and cookies (capacity may grow). offs[0]
+   is the zero sentinel; offs[k] starts entry k and its cookie is k+1. */
+
 int  fuse_dirents_init(fuse_dirents_t *d);
+int  fuse_dirents_init_noreserve(fuse_dirents_t *d);
 void fuse_dirents_free(fuse_dirents_t *d);
 void fuse_dirents_reset(fuse_dirents_t *d);
 
-int  fuse_dirents_add(fuse_dirents_t *d,
-                      const dirent   *de,
-                      const uint64_t  namelen);
+int  fuse_dirents_add(fuse_dirents_t *d_,
+                      const dirent   *de_,
+                      const uint64_t  namelen_);
 int  fuse_dirents_add(fuse_dirents_t     *d,
                       const fs::dirent64 *de,
                       const uint64_t      namelen);
+int  fuse_dirents_add(fuse_dirents_t      *d,
+                      const fuse_dirent_t *de,
+                      const uint64_t       namelen);

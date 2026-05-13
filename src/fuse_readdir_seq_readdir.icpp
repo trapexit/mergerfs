@@ -88,7 +88,9 @@ _readdir(const Branches::Ptr &branches_,
                                       DTTOIF(de->d_type),
                                       de->d_ino);
 
-          fuse_dirents_add(dirents_,de,namelen);
+          rv = fuse_dirents_add(dirents_,de,namelen);
+          if(rv != 0)
+            return rv;
         }
     }
 

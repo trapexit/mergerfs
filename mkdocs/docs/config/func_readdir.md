@@ -12,7 +12,7 @@
 | cosr:N:M | "concurrent open, sequential read" : Concurrently open branch directories using a thread pool and process them in the order defined in `branches`. This keeps memory and CPU usage low while also reducing the time spent waiting on branches to respond. `N` is the number of threads, at most 64. If `0` it is the core count, at most 8. `M` is the queue depth per thread. If `0` it is 2. |
 | cosr:N | cosr:N:M with M = 0 |
 | cosr | cosr:N:M with N = 0 and M = 0 |
-| cor:N:M | "concurrent open and read" : Concurrently open branch directories and immediately start reading their contents using a thread pool. This will result in slightly higher memory and CPU usage but reduced latency. Particularly when using higher latency / slower speed network filesystem branches. Unlike `seq` and `cosr` the order of files could change due the async nature of the thread pool. This should not be a problem since the order of files returned in not guaranteed. `N` is the number of threads, at most 64. If `0` it is the core count, at most 8. `M` is the queue depth per thread. If `0` it is 2. |
+| cor:N:M | "concurrent open and read" : Concurrently open branch directories and immediately start reading their contents using a thread pool. This will result in higher memory and CPU usage but reduced latency: peak memory is roughly all outstanding per-branch listings plus the merged output. Particularly when using higher latency / slower speed network filesystem branches. Each branch is read into its own buffer and the buffers are merged in the order defined in `branches` so, as with `seq` and `cosr`, the order of files is stable across reads. A stable order is required for correct readdir offset handling given the kernel may drop and re-open a directory mid-stream, such as when exported via NFS. `N` is the number of threads, at most 64. If `0` it is the core count, at most 8. `M` is the queue depth per thread. If `0` it is 2. |
 | cor:N | cor:N:M with M = 0 |
 | cor | cor:N:M with N = 0 and M = 0 |
 
@@ -31,7 +31,7 @@ Keep in mind that `readdir` mostly just provides a list of file names
 in a directory and possibly some basic metadata about said files. To
 know details about the files, as one would see from commands like
 `find` or `ls`, it is required to call `stat` on the file which is
-controlled by `fuse.getattr`.
+controlled by `func.getattr`.
 
 Until Linux v6.16, despite being able to change the size of FUSE
 messages, `readdir` requests were limited to 1 page (4KiB) in size per
@@ -56,3 +56,12 @@ situations.
   or change [fuse-msg-size](fuse-msg-size.md).
 * [readdir](https://man7.org/linux/man-pages/man2/readdir.2.html) is
   used on FreeBSD.
+* Each open directory handle caches its listing. If a policy reports a
+  fill error (for example, `ENOMEM` while growing the entry buffer),
+  mergerfs returns that error and discards the incomplete buffer. The
+  next request rebuilds the listing, even when resuming at a nonzero
+  offset. With unchanged branches and directory contents, merging entries
+  in branch order preserves their positions across those retries.
+* This is not a guarantee that every branch was read successfully. For
+  example, `seq` and `cosr` can treat a branch read error as end of
+  directory and return the entries collected so far.

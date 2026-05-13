@@ -75,6 +75,34 @@ _opendir(ThreadPool          &tp_,
   return futures;
 }
 
+// A failed fill returns before every branch future has been consumed;
+// drain the rest so their opened directory fds are closed instead of
+// leaking. Futures consumed by the main loop are invalid and skipped.
+// A worker exception is swallowed: cleanup must not throw.
+static
+inline
+void
+_drain_futures(std::vector<std::future<DirRV>> &dh_futures_)
+{
+  DirRV dirrv;
+
+  for(auto &dh_future : dh_futures_)
+    {
+      if(not dh_future.valid())
+        continue;
+      try
+        {
+          dirrv = dh_future.get();
+        }
+      catch(...)
+        {
+          continue;
+        }
+      if(dirrv.fd >= 0)
+        fs::close(dirrv.fd);
+    }
+}
+
 static
 inline
 int
@@ -88,7 +116,10 @@ _readdir(std::vector<std::future<DirRV>> &dh_futures_,
 
   buf = msgbuf_alloc();
   if(not buf)
-    return -ENOMEM;
+    {
+      ::_drain_futures(dh_futures_);
+      return -ENOMEM;
+    }
   DEFER { msgbuf_free(buf); };
 
   for(auto &dh_future : dh_futures_)
@@ -130,7 +161,12 @@ _readdir(std::vector<std::future<DirRV>> &dh_futures_,
                                        DTTOIF(d->type),
                                        d->ino);
 
-              fuse_dirents_add(dirents_,d,namelen);
+              rv = fuse_dirents_add(dirents_,d,namelen);
+              if(rv != 0)
+                {
+                  ::_drain_futures(dh_futures_);
+                  return rv;
+                }
             }
         }
     }

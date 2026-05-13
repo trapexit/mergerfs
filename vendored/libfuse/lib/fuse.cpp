@@ -2561,6 +2561,11 @@ fuse_lib_readdir(fuse_req_t            *req_,
 
   if(rv)
     {
+      // A failed fill must not leave a partial or stale listing
+      // cached: a later nonzero-offset request would otherwise be
+      // served from a truncated enumeration of a different fill.
+      // Reset so the next request re-enumerates from scratch.
+      fuse_dirents_reset(d);
       fuse_reply_err(req_,rv);
       return;
     }
@@ -2611,6 +2616,11 @@ fuse_lib_readdir_plus(fuse_req_t            *req_,
 
   if(rv)
     {
+      // A failed fill must not leave a partial or stale listing
+      // cached: a later nonzero-offset request would otherwise be
+      // served from a truncated enumeration of a different fill.
+      // Reset so the next request re-enumerates from scratch.
+      fuse_dirents_reset(d);
       fuse_reply_err(req_,rv);
       return;
     }
