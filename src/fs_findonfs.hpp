@@ -19,15 +19,20 @@
 #pragma once
 
 #include "branches.hpp"
+#include "fs_path.hpp"
 
-#include <string>
+#include <sys/stat.h>
 
 
 namespace fs
 {
+  // Find the branch where `fusepath` is the file open as `fd`, trying
+  // `*basepath` first. Device and inode must both match so branches
+  // sharing a filesystem are told apart. `*fd_st` receives fd's stat.
   int
   findonfs(const Branches::Ptr &branches,
-           const std::string   &fusepath,
+           const fs::path      &fusepath,
            const int            fd,
-           std::string         *basepath);
+           fs::path            *basepath,
+           struct stat         *fd_st);
 }

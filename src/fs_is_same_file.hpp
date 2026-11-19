@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include "fs_lstat.hpp"
+#include "fs_path.hpp"
 #include "to_neg_errno.hpp"
 
 #include <string>
@@ -28,6 +30,49 @@
 
 namespace fs
 {
+  // Whether a and b describe the same object.
+  static
+  inline
+  bool
+  same_inode(const struct stat &a_,
+             const struct stat &b_)
+  {
+    return ((a_.st_dev == b_.st_dev) &&
+            (a_.st_ino == b_.st_ino));
+  }
+
+  // Whether path names the object dev and ino identify, without
+  // following a final symlink: 1 if it does, 0 if it names another
+  // object, else lstat's negative errno. The name can change again
+  // before the caller acts on the answer.
+  static
+  inline
+  int
+  is_same_file(const fs::path &path_,
+               const dev_t     dev_,
+               const ino_t     ino_)
+  {
+    int rv;
+    struct stat st;
+
+    rv = fs::lstat(path_,&st);
+    if(rv < 0)
+      return rv;
+
+    return ((st.st_dev == dev_) &&
+            (st.st_ino == ino_));
+  }
+
+  // As above, for the object st describes.
+  static
+  inline
+  int
+  is_same_file(const fs::path    &path_,
+               const struct stat &st_)
+  {
+    return fs::is_same_file(path_,st_.st_dev,st_.st_ino);
+  }
+
   static
   inline
   int
@@ -44,7 +89,7 @@ namespace fs
 
     if(rv_a < 0 || rv_b < 0)
       return -errno;
-    if(st_a.st_dev != st_b.st_dev || st_a.st_ino != st_b.st_ino)
+    if(!fs::same_inode(st_a,st_b))
       return 0;
 
     return 1;

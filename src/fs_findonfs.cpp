@@ -21,10 +21,8 @@
 #include "branches.hpp"
 #include "errno.hpp"
 #include "fs_fstat.hpp"
-#include "fs_lstat.hpp"
+#include "fs_is_same_file.hpp"
 #include "fs_path.hpp"
-
-#include <string>
 
 
 static
@@ -32,27 +30,21 @@ int
 _findonfs(const Branches::Ptr &branches_,
           const fs::path      &fusepath_,
           const int            fd_,
-          std::string         *basepath_)
+          fs::path            *basepath_,
+          struct stat         *st_)
 {
   int rv;
-  dev_t dev;
-  struct stat st;
-  fs::path fullpath;
 
-  rv = fs::fstat(fd_,&st);
+  rv = fs::fstat(fd_,st_);
   if(rv < 0)
     return rv;
 
-  dev = st.st_dev;
+  if(fs::is_same_file(*basepath_ / fusepath_,*st_) == 1)
+    return 0;
+
   for(const auto &branch : *branches_)
     {
-      fullpath = branch.path / fusepath_;
-
-      rv = fs::lstat(fullpath,&st);
-      if(rv < 0)
-        continue;
-
-      if(st.st_dev != dev)
+      if(fs::is_same_file(branch.path / fusepath_,*st_) != 1)
         continue;
 
       *basepath_ = branch.path;
@@ -66,9 +58,10 @@ _findonfs(const Branches::Ptr &branches_,
 
 int
 fs::findonfs(const Branches::Ptr &branches_,
-             const std::string   &fusepath_,
+             const fs::path      &fusepath_,
              const int            fd_,
-             std::string         *basepath_)
+             fs::path            *basepath_,
+             struct stat         *fd_st_)
 {
-  return ::_findonfs(branches_,fusepath_,fd_,basepath_);
+  return ::_findonfs(branches_,fusepath_,fd_,basepath_,fd_st_);
 }
