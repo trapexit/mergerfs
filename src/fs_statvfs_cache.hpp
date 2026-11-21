@@ -20,6 +20,8 @@
 
 #include "base_types.h"
 
+#include <atomic>
+
 #include <sys/statvfs.h>
 
 #include <string>
@@ -27,10 +29,7 @@
 
 namespace fs
 {
-  u64
-  statvfs_cache_timeout(void);
-  void
-  statvfs_cache_timeout(cu64 timeout);
+  extern std::atomic<u64> statvfs_cache_timeout;
 
   int
   statvfs_cache(const std::string &path,

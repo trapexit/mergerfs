@@ -23,7 +23,6 @@
 #include "fs_glob.hpp"
 #include "fs_lsetxattr.hpp"
 #include "fs_path.hpp"
-#include "fs_statvfs_cache.hpp"
 #include "num.hpp"
 #include "policy_rv.hpp"
 #include "str.hpp"
@@ -73,7 +72,6 @@ _setxattr_ctrl_file(const char *attrname_,
                     size_t      attrvalsize_,
                     const int   flags_)
 {
-  int rv;
   std::string key;
 
   if(!Config::is_mergerfs_xattr(attrname_))
@@ -91,13 +89,7 @@ _setxattr_ctrl_file(const char *attrname_,
   if((flags_ & XATTR_CREATE) == XATTR_CREATE)
     return -EEXIST;
 
-  rv = cfg.set(key,std::string{attrval_,attrvalsize_});
-  if(rv < 0)
-    return rv;
-
-  fs::statvfs_cache_timeout(cfg.cache_statfs);
-
-  return rv;
+  return cfg.set(key,std::string{attrval_,attrvalsize_});
 }
 
 static

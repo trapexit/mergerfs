@@ -20,6 +20,7 @@
 #include "errno.hpp"
 #include "fmt/core.h"
 #include "fs_path.hpp"
+#include "fs_statvfs_cache.hpp"
 #include "nonstd/string.hpp"
 #include "str.hpp"
 #include "version.hpp"
@@ -82,7 +83,7 @@ Config::Config()
   cache_files_process_names(CACHE_FILES_PROCESS_NAMES_DEFAULT),
   cache_negative_entry(0),
   cache_readdir(false),
-  cache_statfs(0),
+  cache_statfs(fs::statvfs_cache_timeout),
   cache_symlinks(false),
   cache_writeback(false),
   category(func),

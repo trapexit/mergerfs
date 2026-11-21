@@ -118,7 +118,7 @@ public:
   ConfigSet      cache_files_process_names;
   ConfigU64      cache_negative_entry;
   ConfigBOOL     cache_readdir;
-  ConfigU64      cache_statfs;
+  TFSRef<std::atomic<u64>> cache_statfs;
   ConfigBOOL     cache_symlinks;
   ConfigBOOL     cache_writeback;
   Categories     category;

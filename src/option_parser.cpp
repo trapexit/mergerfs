@@ -22,7 +22,6 @@
 #include "fmt/core.h"
 #include "fs_glob.hpp"
 #include "fs_path.hpp"
-#include "fs_statvfs_cache.hpp"
 #include "hw_cpu.hpp"
 #include "num.hpp"
 #include "policy.hpp"
