@@ -191,8 +191,9 @@ _setxattr(const fuse_req_ctx_t *ctx_,
      ::_is_attrname_security_capability(attrname_))
     return -ENOATTR;
 
-  if(cfg.xattr.to_int())
-    return -cfg.xattr.to_int();
+  const int xattr = cfg.xattr.to_int();
+  if(xattr)
+    return -xattr;
 
   return ::_setxattr(cfg.func.setxattr.policy,
                      cfg.func.getxattr.policy,

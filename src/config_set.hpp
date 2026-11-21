@@ -20,11 +20,15 @@
 
 #include "tofrom_string.hpp"
 
+#include <cstddef>
 #include <set>
+#include <shared_mutex>
 #include <string>
 
 
-class ConfigSet : public std::set<std::string>, public ToFromString
+// setxattr can replace the set while requests read it, so every access
+// goes through the lock.
+class ConfigSet : public ToFromString
 {
 public:
   ConfigSet(const std::string &str);
@@ -32,4 +36,11 @@ public:
 public:
   std::string to_string(void) const final;
   int from_string(const std::string_view) final;
+
+public:
+  std::size_t count(const std::string &key) const;
+
+private:
+  mutable std::shared_mutex _mutex;
+  std::set<std::string> _set;
 };

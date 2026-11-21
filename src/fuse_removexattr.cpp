@@ -103,8 +103,9 @@ FUSE::removexattr(const fuse_req_ctx_t *ctx_,
   if(Config::is_ctrl_file(fusepath))
     return -ENOATTR;
 
-  if(cfg.xattr.to_int())
-    return -cfg.xattr.to_int();
+  const int xattr = cfg.xattr.to_int();
+  if(xattr)
+    return -xattr;
 
   return ::_removexattr(cfg.func.removexattr.policy,
                         cfg.func.getxattr.policy,

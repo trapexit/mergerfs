@@ -20,6 +20,7 @@
 
 #include "tofrom_string.hpp"
 
+#include <atomic>
 #include <string>
 
 
@@ -37,6 +38,21 @@ public:
   Enum(const ENUM data_)
     : _data(data_)
   {
+  }
+
+  // The option values are set at runtime through xattrs while request
+  // threads read them, so the storage is atomic. Copies take a
+  // snapshot since several call sites pass options by value.
+  Enum(const Enum &o_)
+    : _data(o_._data.load())
+  {
+  }
+
+  Enum<ENUM>&
+  operator=(const Enum &o_)
+  {
+    _data = o_._data.load();
+    return *this;
   }
 
 public:
@@ -57,13 +73,13 @@ public:
 public:
   operator ENUM() const
   {
-    return _data;
+    return _data.load();
   }
 
 public:
   bool operator==(const ENUM data_) const
   {
-    return (_data == data_);
+    return (_data.load() == data_);
   }
 
 public:
@@ -73,9 +89,9 @@ public:
 public:
   int to_int() const
   {
-    return (int)_data;
+    return (int)_data.load();
   }
 
 private:
-  ENUM _data;
+  std::atomic<ENUM> _data;
 };

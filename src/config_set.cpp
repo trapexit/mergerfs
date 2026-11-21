@@ -20,6 +20,8 @@
 
 #include "str.hpp"
 
+#include <mutex>
+
 
 ConfigSet::ConfigSet(const std::string &str_)
 {
@@ -29,16 +31,26 @@ ConfigSet::ConfigSet(const std::string &str_)
 std::string
 ConfigSet::to_string(void) const
 {
-  return str::join(*this,'|');
+  std::shared_lock<std::shared_mutex> lk(_mutex);
+
+  return str::join(_set,'|');
 }
 
 int
 ConfigSet::from_string(const std::string_view str_)
 {
-  this->clear();
-
   auto tmp = str::split_to_set(str_,'|');
-  this->insert(tmp.begin(), tmp.end());
+  std::unique_lock<std::shared_mutex> lk(_mutex);
+
+  _set.swap(tmp);
 
   return 0;
+}
+
+std::size_t
+ConfigSet::count(const std::string &key_) const
+{
+  std::shared_lock<std::shared_mutex> lk(_mutex);
+
+  return _set.count(key_);
 }
