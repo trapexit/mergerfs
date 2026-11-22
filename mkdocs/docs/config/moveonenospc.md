@@ -34,9 +34,16 @@ will:
    completed append is not duplicated.
 
 If at any point something fails the progress so far will be cleaned up
-as appropriate and the original error returned.
+as appropriate and the original error returned. If part of the write
+already reached the file the bytes written are returned instead, as a
+short write, as with a local filesystem. The exception is data the
+kernel is flushing from its page cache (`cache.writeback` or dirty
+`mmap` pages), including writeback on a direct-I/O handle. The kernel
+cannot act on a short write for those pages, so the error is returned
+and reaches `fsync`, `msync` or `close`.
 
-If `moveonenospc` is disabled the underlying error will be returned.
+If `moveonenospc` is disabled the underlying error will be returned,
+or the bytes written if part of the write succeeded.
 
 NOTE: This feature has NO effect on policies. It ONLY applies to the
 literal write function. If the create function returns `ENOSPC` or the

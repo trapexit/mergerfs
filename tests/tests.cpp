@@ -1,6 +1,7 @@
 #include "acutest/acutest.h"
 
 #include "config.hpp"
+#include "fileinfo.hpp"
 #include "fs_clonepath.hpp"
 #include "fs_copyfile.hpp"
 #include "fs_inode.hpp"
@@ -11,17 +12,21 @@
 #include "fuse_readdir_factory.hpp"
 #include "fuse_rename.hpp"
 #include "fuse_symlink.hpp"
+#include "fuse_write.hpp"
 #include "hashset.hpp"
 #include "num.hpp"
 #include "policies.hpp"
 #include "rapidhash/rapidhash.h"
 #include "rnd.hpp"
+#include "scope_guard/scope_guard.hpp"
 #include "str.hpp"
 #include "thread_pool.hpp"
 
 #include <boost/unordered/concurrent_flat_map.hpp>
 #include <atomic>
 #include <chrono>
+#include <csignal>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fcntl.h>
@@ -35,9 +40,52 @@
 #include <thread>
 
 #include <errno.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+void
+test_direct_handle_writepage_error()
+{
+  // Exercise the real callback even on kernels without direct-I/O shared mmap.
+  // The file-size limit makes pwrite accept a prefix, then reject the suffix.
+  FILE *file = std::tmpfile();
+  TEST_ASSERT(file != nullptr);
+  DEFER { std::fclose(file); };
+  const int fd = ::fileno(file);
+  TEST_ASSERT(fd >= 0);
+
+  struct rlimit saved;
+  TEST_ASSERT(::getrlimit(RLIMIT_FSIZE,&saved) == 0);
+  constexpr size_t prefix = 4096;
+  TEST_ASSERT(saved.rlim_max >= prefix);
+  struct sigaction ignore = {}, prev;
+  ignore.sa_handler = SIG_IGN;
+  ::sigemptyset(&ignore.sa_mask);
+  TEST_ASSERT(::sigaction(SIGXFSZ,&ignore,&prev) == 0);
+  DEFER { ::sigaction(SIGXFSZ,&prev,nullptr); };
+  struct rlimit limit = saved;
+  limit.rlim_cur = prefix;
+  TEST_ASSERT(::setrlimit(RLIMIT_FSIZE,&limit) == 0);
+  DEFER { ::setrlimit(RLIMIT_FSIZE,&saved); };
+
+  Branch branch;
+  FileInfo fi(fd,branch,"file",true);
+  fuse_req_ctx_t ctx = {};
+  fuse_file_info_t ffi = {};
+  ffi.fh = fi.to_fh();
+  char data[2 * prefix];
+  std::memset(data,'a',sizeof(data));
+  TEST_CHECK(FUSE::write(&ctx,&ffi,data,sizeof(data),0) == (int)prefix);
+  TEST_ASSERT(::ftruncate(fd,0) == 0);
+
+  ffi.writepage = 1;
+  TEST_CHECK(FUSE::write(&ctx,&ffi,data,sizeof(data),0) == -EFBIG);
+  char actual[sizeof(data)];
+  TEST_ASSERT(::pread(fd,actual,sizeof(actual),0) == (ssize_t)prefix);
+  TEST_CHECK(std::memcmp(data,actual,prefix) == 0);
+}
 
 template<typename Predicate>
 bool
@@ -5034,6 +5082,7 @@ TEST_LIST =
     {"fs_copyfile_source_changes_cleanup_tmpfiles",test_fs_copyfile_source_changes_cleanup_tmpfiles},
     {"fs_movefile_and_open_same_branch",test_fs_movefile_and_open_same_branch},
     {"fs_movefile_and_open_existing_path_policies",test_fs_movefile_and_open_existing_path_policies},
+    {"direct_handle_writepage_error",test_direct_handle_writepage_error},
     {"readdir_factory_rejects_oversized_counts",test_readdir_factory_rejects_oversized_counts},
     {"statvfs_cache_failure_not_served_as_success",test_statvfs_cache_failure_not_served_as_success},
     {"statvfs_cache_keeps_failure_for_timeout",test_statvfs_cache_keeps_failure_for_timeout},

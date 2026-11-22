@@ -2,6 +2,7 @@
 
 import contextlib
 import errno
+import mmap
 import os
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ import tempfile
 from posix_parity import fail
 from posix_parity import find_fusermount
 from posix_parity import find_mergerfs
+from posix_parity import mergerfs_get_option
 from posix_parity import mount_mergerfs
 from posix_parity import unmount_mergerfs
 
@@ -21,6 +23,10 @@ CHUNK = 64 * 1024
 
 class Skip(Exception):
     pass
+
+
+class SubcaseSkip(Exception):
+    """An environmental skip which must not hide the other test cases."""
 
 
 @contextlib.contextmanager
@@ -93,6 +99,11 @@ def check_relocated(branches, pool, expected):
     return 0
 
 
+def read_file(path):
+    with open(path, "rb") as stream:
+        return stream.read()
+
+
 def test_partial_append():
     with enospc_pool("minfreespace=0,cache.files=full,cache.writeback=false,moveonenospc=mfs") as (
         branches, pool, initial,
@@ -109,6 +120,92 @@ def test_partial_append():
         if written != len(payload):
             return fail(f"append returned {written}, expected {len(payload)}")
         return check_relocated(branches, pool, initial + payload)
+
+
+def test_partial_without_move():
+    with enospc_pool("minfreespace=0,cache.files=full,cache.writeback=false,moveonenospc=false") as (
+        branches, pool, initial,
+    ):
+        # Only one block fits. The bytes written before ENOSPC stay on
+        # disk, so the write must report them as a short write, not
+        # fail: a caller that retries the whole buffer would append
+        # them twice.
+        block_size = len(initial)
+        payload = bytes(range(256)) * (block_size // 64)
+        fd = os.open(os.path.join(pool, "target"), os.O_WRONLY | os.O_APPEND)
+        try:
+            try:
+                written = os.write(fd, payload)
+            except OSError as e:
+                return fail(f"append failed with {e.strerror} after writing a prefix")
+        finally:
+            os.close(fd)
+        if not 0 < written < len(payload):
+            return fail(f"append returned {written}, expected a short write")
+        with open(os.path.join(branches["source"], "target"), "rb") as stream:
+            actual = stream.read()
+        if actual != initial + payload[:written]:
+            return fail(f"source holds {len(actual)} bytes, expected {len(initial) + written}")
+        if holders(branches) != ["source"]:
+            return fail(f"target on {holders(branches)}, expected only source")
+        return 0
+
+
+def flush_errors(calls):
+    """Run each (name, function) and return the names that raised ENOSPC."""
+    failed = []
+    for name, call in calls:
+        try:
+            call()
+        except OSError as e:
+            if e.errno != errno.ENOSPC:
+                raise
+            failed.append(name)
+    return failed
+
+
+def test_writeback_flush_reports_error():
+    with enospc_pool("minfreespace=0,cache.files=full,cache.writeback=true,moveonenospc=false") as (
+        branches, pool, initial,
+    ):
+        # The kernel flushes its page cache with writes whose reply size
+        # it ignores. The tail that doesn't fit is dropped, so the
+        # error has to reach fsync or close: a short count would hide it.
+        payload = bytes(range(1, 256)) * (len(initial) // 32)
+        failed = []
+        fd = os.open(os.path.join(pool, "target"), os.O_WRONLY)
+        try:
+            failed += flush_errors([
+                ("write", lambda: os.pwrite(fd, payload, len(initial))),
+                ("fsync", lambda: os.fsync(fd)),
+            ])
+        finally:
+            failed += flush_errors([("close", lambda: os.close(fd))])
+        if not failed:
+            return fail("write, fsync and close all succeeded but the data did not fit")
+        return 0
+
+
+def test_mmap_flush_reports_error():
+    with enospc_pool("minfreespace=0,cache.files=full,cache.writeback=false,moveonenospc=false") as (
+        branches, pool, initial,
+    ):
+        # Dirty shared mmap pages are flushed the same way even without
+        # writeback cache, so msync must report the error.
+        payload = bytes(range(1, 256)) * (len(initial) // 32)
+        total = len(initial) + len(payload)
+        failed = []
+        fd = os.open(os.path.join(pool, "target"), os.O_RDWR)
+        try:
+            os.ftruncate(fd, total)
+            with mmap.mmap(fd, total) as mapping:
+                mapping[len(initial):] = payload
+                failed += flush_errors([("msync", mapping.flush), ("fsync", lambda: os.fsync(fd))])
+        finally:
+            failed += flush_errors([("close", lambda: os.close(fd))])
+        if not failed:
+            return fail("msync, fsync and close all succeeded but the data did not fit")
+        return 0
 
 
 def test_second_relocation():
@@ -186,22 +283,86 @@ def test_occupied_destination():
         return 0
 
 
+def test_direct_mmap_flush_reports_error():
+    # Exercise actual shared-mmap writeback through a direct-I/O handle on
+    # kernels which negotiated FUSE_DIRECT_IO_ALLOW_MMAP. Older kernels skip
+    # only this subcase; the callback contract is tested separately.
+    options = ("minfreespace=0,cache.files=off,cache.writeback=false,"
+               "moveonenospc=false,direct-io-allow-mmap=true")
+    with enospc_pool(options) as (branches, pool, initial):
+        negotiated = mergerfs_get_option(pool, "direct-io-allow-mmap").strip().lower()
+        if negotiated != "true":
+            raise SubcaseSkip("kernel did not negotiate direct-I/O shared mmap")
+        block = len(initial)
+        payload = (bytes(range(1, 256)) * ((2 * block + 254) // 255))[:2 * block]
+        total = len(initial) + len(payload)
+        failed = []
+        fd = os.open(os.path.join(pool, "target"), os.O_RDWR)
+        try:
+            os.ftruncate(fd, total)
+            with mmap.mmap(fd, total, flags=mmap.MAP_SHARED,
+                           prot=mmap.PROT_READ | mmap.PROT_WRITE) as mapping:
+                mapping[len(initial):] = payload
+                failed += flush_errors([("msync", mapping.flush),
+                                        ("fsync", lambda: os.fsync(fd))])
+        finally:
+            failed += flush_errors([("close", lambda: os.close(fd))])
+        if not failed:
+            return fail("direct shared mmap writeback acknowledged data which did not fit")
+
+        # Only one payload block fits, but writeback order is a kernel choice.
+        # Check every byte without assuming that the first payload block won:
+        # each position is either still sparse zero or its expected byte, and
+        # no more than one of the two payload blocks may contain written data.
+        actual = read_file(os.path.join(branches["source"], "target"))
+        if len(actual) != total or actual[:block] != initial:
+            return fail("direct shared mmap writeback changed the original bytes or file size")
+        changed_blocks = 0
+        suffix = actual[block:]
+        for offset in range(0, len(payload), block):
+            actual_chunk = suffix[offset:offset + block]
+            expected_chunk = payload[offset:offset + block]
+            if any(value not in (0, expected)
+                   for value, expected in zip(actual_chunk, expected_chunk)):
+                return fail("direct shared mmap writeback persisted unexpected bytes")
+            if any(actual_chunk):
+                changed_blocks += 1
+        if changed_blocks > 1:
+            return fail("direct shared mmap writeback used more than the one free block")
+        if read_file(os.path.join(pool, "target")) != actual:
+            return fail("direct shared mmap writeback differs after close/reopen")
+        if holders(branches) != ["source"]:
+            return fail(f"target on {holders(branches)}, expected only source")
+        return 0
+
+
 TESTS = (test_partial_append,
+         test_partial_without_move,
+         test_writeback_flush_reports_error,
+         test_mmap_flush_reports_error,
          test_second_relocation,
-         test_occupied_destination)
+         test_occupied_destination,
+         test_direct_mmap_flush_reports_error)
 
 
 def main():
     if len(sys.argv) == 2 and sys.argv[1] == "--isolated":
+        subcase_skips = 0
         for test in TESTS:
             try:
                 rv = test()
+            except SubcaseSkip as e:
+                subcase_skips += 1
+                print(f"SKIP {test.__name__}: {e}")
+                continue
             except Skip as e:
                 print(e, end="")
                 return SKIP
             if rv:
                 print(f" ({test.__name__})", end="")
                 return rv
+        if subcase_skips:
+            print(f"{subcase_skips} environmental subcase(s) skipped; all others ran")
         return 0
 
     if find_mergerfs() is None or find_fusermount() is None:

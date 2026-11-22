@@ -45,6 +45,23 @@ _out_of_space(const ssize_t err_)
           (err_ == -EDQUOT));
 }
 
+// Bytes already written stay written. Report them as a short write,
+// as a local filesystem does, rather than the error: a caller that
+// retries the whole buffer would write them twice.
+//
+// Not for writes the kernel issues to flush its page cache (writeback
+// cache, dirty mmap pages). It ignores the size in the reply and
+// drops the pages, so a short count would lose the rest and hide the
+// error. Only the error reaches fsync, msync and close.
+static
+ssize_t
+_written_or_err(const ssize_t written_,
+                const ssize_t err_,
+                const bool    short_ok_)
+{
+  return (((written_ > 0) && short_ok_) ? written_ : err_);
+}
+
 static
 int
 _move_and_pwrite(const char   *buf_,
@@ -82,13 +99,14 @@ _move_and_pwriten(char const    *buf_,
                   off_t const    offset_,
                   FileInfo      *fi_,
                   ssize_t const  err_,
-                  ssize_t const  written_)
+                  ssize_t const  written_,
+                  bool const     short_ok_)
 {
   int err;
   ssize_t rv;
 
   if(cfg.moveonenospc.enabled == false)
-    return err_;
+    return ::_written_or_err(written_,err_,short_ok_);
 
   rv = fs::movefile_and_open_as_root(cfg.moveonenospc.policy,
                                      cfg.branches,
@@ -96,12 +114,12 @@ _move_and_pwriten(char const    *buf_,
                                      fi_->fusepath,
                                      fi_->fd);
   if(rv < 0)
-    return err_;
+    return ::_written_or_err(written_,err_,short_ok_);
 
   err = fs::dup2(rv,fi_->fd);
   fs::close(rv);
   if(err < 0)
-    return err_;
+    return ::_written_or_err(written_,err_,short_ok_);
 
   rv = fs::pwriten(fi_->fd,
                    buf_ + written_,
@@ -109,7 +127,7 @@ _move_and_pwriten(char const    *buf_,
                    offset_ + written_,
                    &err);
   if(err < 0)
-    return err;
+    return ::_written_or_err(written_ + rv,err,short_ok_);
 
   return (written_ + rv);
 }
@@ -146,8 +164,13 @@ _write(const fuse_req_ctx_t   *ctx_,
   // `direct_io=true`
 
   ssize_t rv;
+  const bool short_ok = not ffi_->writepage;
 
-  if(fi->direct_io)
+  // Writeback must complete or fail regardless of the handle's cache
+  // mode. A direct handle therefore takes the full-write path whenever
+  // this request is a kernel page-cache flush rather than an application
+  // write, for which a positive short count remains valid.
+  if(fi->direct_io && !ffi_->writepage)
     {
       {
         std::shared_lock<std::shared_mutex> slk(fi->mutex);
@@ -178,8 +201,8 @@ _write(const fuse_req_ctx_t   *ctx_,
 
       if(err == 0)
         return written;
-      if(err && not ::_out_of_space(err))
-        return err;
+      if(not ::_out_of_space(err))
+        return ::_written_or_err(written,err,short_ok);
 
       std::unique_lock<std::shared_mutex> ulk(fi->mutex);
       // Re-check the remaining suffix under exclusive lock as another move
@@ -192,10 +215,10 @@ _write(const fuse_req_ctx_t   *ctx_,
                              &err);
       if(err == 0)
         return written;
-      if(err && not ::_out_of_space(err))
-        return err;
+      if(not ::_out_of_space(err))
+        return ::_written_or_err(written,err,short_ok);
 
-      return ::_move_and_pwriten(buf_,count_,offset_,fi,err,written);
+      return ::_move_and_pwriten(buf_,count_,offset_,fi,err,written,short_ok);
     }
 }
 
@@ -207,8 +230,17 @@ FUSE::write(const fuse_req_ctx_t   *ctx_,
             off_t                   offset_)
 {
   ioprio::SetFrom iop(ctx_->pid);
+  int rv;
 
-  return ::_write(ctx_,ffi_,buf_,count_,offset_);
+  rv = ::_write(ctx_,ffi_,buf_,count_,offset_);
+
+  // Linux writeback completion ignores a short reply's byte count. The
+  // full-write path above should make this unreachable except for a
+  // no-progress write without an error; never acknowledge a partial page.
+  if(ffi_->writepage && (rv >= 0) && ((size_t)rv < count_))
+    return -EIO;
+
+  return rv;
 }
 
 int
