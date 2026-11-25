@@ -292,8 +292,11 @@ _link_exdev(const fs::path  &oldpath_,
   fs::path oldfullpath;
   std::vector<Branch*> oldbranches;
   const Policy::Search *sourcePolicy;
+  // Read once: link-exdev can be changed at runtime and the source
+  // branch selection below must match the mode dispatched on.
+  const LinkEXDEV::ENUM mode = cfg.link_exdev;
 
-  switch(cfg.link_exdev)
+  switch(mode)
     {
     case LinkEXDEV::ENUM::REL_SYMLINK:
     case LinkEXDEV::ENUM::ABS_POOL_SYMLINK:
@@ -320,7 +323,7 @@ _link_exdev(const fs::path  &oldpath_,
 
   const ugid_t owner{source.st_uid,source.st_gid};
 
-  switch(cfg.link_exdev)
+  switch(mode)
     {
     case LinkEXDEV::ENUM::PASSTHROUGH:
       return -EXDEV;

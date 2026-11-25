@@ -39,6 +39,12 @@ default). A replacement symlink owned by the source's owner there would
 be unusable by everyone else, root included, so in that case mergerfs
 does not use the fallback and returns `EXDEV`, as if it were set to
 `passthrough`.
+
+Source branch selection and target path construction retain the same
+branch snapshot, even when the branch list is updated at runtime. The
+replacement symlink itself is created through the symlink create policy
+on the current branch configuration, which may differ from that
+snapshot.
   
 **NOTE:** It is possible that some applications check the file they
 link. In those cases, it is possible it will error or complain.
