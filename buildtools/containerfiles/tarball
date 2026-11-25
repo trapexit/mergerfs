@@ -4,7 +4,7 @@ COPY install-build-pkgs /tmp/
 RUN /tmp/install-build-pkgs
 
 ARG BUILD_TIMESTAMP=0
-ARG BRANCH=master
+ARG BRANCH
 ARG GIT_REPO
 
 RUN git clone --single-branch "${GIT_REPO}" /tmp/mergerfs --branch="${BRANCH}"

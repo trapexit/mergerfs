@@ -72,6 +72,22 @@ Fedora 45 on `amd64` and `arm64`, and Ubuntu 26.10 on `amd64`, `arm64`,
 `armhf`, and `riscv64`. Foreign-architecture builds require QEMU/binfmt
 support.
 
+Standalone static archives (`mergerfs-<version>-static-linux_<arch>.tar.gz`)
+are built with `make release-static`, which selects every `static.<arch>`
+containerfile: `amd64`, `arm64`, `armhf`, `i386`, and `riscv64`.
+`make release-all` builds every containerfile in the directory. A target
+name that matches no containerfile (exact or substring) makes
+`buildtools/build-release` fail with `no package targets match '<name>'`;
+there is no installer target.
+
+For a release, pass the intended tag to the Makefile (`GITREF=<tag>`)
+or call `buildtools/build-release` directly with both `--git-repo` (the
+repository for the container to clone) and `--branch` (the intended
+tag); the script fails when either is missing. The named ref must be
+available in that repository. A failed target gives the driver a
+nonzero exit status; `build-report.txt` in the output directory lists
+each target's result.
+
 ## Generic Linux
 
 Have git, g++ or clang, make, python installed.
