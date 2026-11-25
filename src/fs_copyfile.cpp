@@ -144,14 +144,13 @@ fs::copyfile(const int          src_fd_,
 // * Does not handle non-regular files.
 
 s64
-fs::copyfile(const int                src_fd_,
-             const fs::path          &dst_filepath_,
-             const fs::CopyFileFlags &flags_)
+fs::copyfile_stage(const int        src_fd_,
+                   const fs::path  &dst_filepath_,
+                   const bool       cleanup_failure_,
+                   fs::StagedCopy  *staged_)
 {
   s64 rv;
-  int dst_fd;
   struct stat src_st = {};
-  std::string dst_tmppath;
   struct sigaction old_act;
   struct sigaction new_act;
 
@@ -164,6 +163,10 @@ fs::copyfile(const int                src_fd_,
 
   while(true)
     {
+      int dst_fd;
+      struct stat now_st;
+      std::string dst_tmppath;
+
       // For comparison after the copy to see if the file was
       // modified. This could be made more thorough by adding some
       // hashing but probably overkill. Also used to provide size and
@@ -177,7 +180,7 @@ fs::copyfile(const int                src_fd_,
       std::tie(dst_fd,dst_tmppath) = fs::mktemp(dst_filepath_,O_RDWR);
       if(dst_fd < 0)
         return dst_fd;
-      DEFER { fs::close(dst_fd); };
+      MAKE_DEFER(close_dst) { fs::close(dst_fd); };
 
       // If it fails or is unsupported... so be it.  This will help
       // limit the possibility of the file being modified while the
@@ -190,26 +193,50 @@ fs::copyfile(const int                src_fd_,
       rv = fs::copyfile(src_fd_,src_st,dst_fd);
       if(rv < 0)
         {
-          if(flags_.cleanup_failure)
+          if(cleanup_failure_)
             fs::unlink(dst_tmppath);
           return rv;
         }
 
-      rv = fs::file_changed(src_fd_,src_st);
-      if(rv != FS_FILE_UNCHANGED)
+      rv = fs::fstat(src_fd_,&now_st);
+      if((rv < 0) || fs::file_changed(src_st,now_st))
         {
           fs::unlink(dst_tmppath);
           continue;
         }
 
-      if(flags_.no_replace)
-        rv = ::_publish_noreplace(dst_tmppath.c_str(),dst_filepath_.c_str());
-      else
-        rv = fs::rename(dst_tmppath.c_str(),dst_filepath_.c_str());
-      if((rv < 0) && (flags_.cleanup_failure))
-        fs::unlink(dst_tmppath);
-      break;
+      close_dst.dismiss();
+      staged_->fd     = dst_fd;
+      staged_->path   = std::move(dst_tmppath);
+      staged_->src_st = src_st;
+
+      return 0;
     }
+}
+
+int
+fs::copyfile_publish(const fs::StagedCopy &staged_,
+                     const fs::path       &dst_filepath_)
+{
+  return ::_publish_noreplace(staged_.path.c_str(),dst_filepath_.c_str());
+}
+
+s64
+fs::copyfile(const int                src_fd_,
+             const fs::path          &dst_filepath_,
+             const fs::CopyFileFlags &flags_)
+{
+  s64 rv;
+  fs::StagedCopy staged;
+
+  rv = fs::copyfile_stage(src_fd_,dst_filepath_,flags_.cleanup_failure,&staged);
+  if(rv < 0)
+    return rv;
+  DEFER { fs::close(staged.fd); };
+
+  rv = fs::rename(staged.path.c_str(),dst_filepath_.c_str());
+  if((rv < 0) && (flags_.cleanup_failure))
+    fs::unlink(staged.path);
 
   return rv;
 }

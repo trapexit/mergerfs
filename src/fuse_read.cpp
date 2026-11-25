@@ -72,6 +72,8 @@ FUSE::read(const fuse_req_ctx_t   *ctx_,
   if(not fi)
     return -EBADF;
 
+  // No group lock: moveonenospc switches the descriptor with dup2, so
+  // fi->fd stays valid and reads the same bytes on either side of it.
   if(fi->direct_io)
     return ::_read_direct_io(fi->fd,buf_,size_,offset_);
 

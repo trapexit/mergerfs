@@ -22,6 +22,7 @@
 #include "policies.hpp"
 #include "tofrom_string.hpp"
 
+#include <atomic>
 #include <string>
 
 
@@ -29,8 +30,7 @@ class MoveOnENOSPC : public ToFromString
 {
 public:
   MoveOnENOSPC(const bool enabled_)
-    : enabled(enabled_),
-      policy(&Policies::Create::pfrd)
+    : _data(enabled_ ? &Policies::Create::pfrd : nullptr)
   {
   }
 
@@ -39,6 +39,15 @@ public:
   std::string to_string() const final;
 
 public:
-  bool enabled;
-  Policy::Create policy;
+  // The enabled state and the create policy are one atomic value: null
+  // means disabled. Readers get a consistent pair even when setxattr
+  // changes the option while a request runs.
+  Policy::Create
+  policy() const
+  {
+    return Policy::Create(_data.load());
+  }
+
+private:
+  std::atomic<Policy::CreateImpl*> _data;
 };

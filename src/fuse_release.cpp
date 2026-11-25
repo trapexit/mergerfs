@@ -45,7 +45,6 @@
 
 #include "config.hpp"
 #include "fileinfo.hpp"
-#include "fs_close.hpp"
 #include "fs_fadvise.hpp"
 #include "fuse_passthrough.hpp"
 
@@ -111,16 +110,9 @@ FUSE::release(cu64             nodeid_,
               });
 
   FUSE::passthrough_close(backing_id);
-  if(fh_fi_to_free)
-    {
-      fs::close(fh_fi_to_free->fd);
-      delete fh_fi_to_free;
-    }
-  if(canonical_fi)
-    {
-      fs::close(canonical_fi->fd);
-      delete canonical_fi;
-    }
+  // Deleting a handle unregisters it before closing its descriptor.
+  delete fh_fi_to_free;
+  delete canonical_fi;
 }
 
 int

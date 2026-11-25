@@ -59,5 +59,6 @@ FUSE::fchmod(const fuse_req_ctx_t *ctx_,
   if(not fi)
     return -ENOENT;
 
+  auto lk = fi->lock_for_change();
   return ::_fchmod(fi->fd,mode_);
 }

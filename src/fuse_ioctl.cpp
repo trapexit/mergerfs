@@ -120,6 +120,7 @@ _ioctl_file(const fuse_req_ctx_t   *ctx_,
   if(not fi)
     return -EBADF;
 
+  auto lk = fi->lock_for_change();
   return ::_ioctl(fi->fd,cmd_,data_,out_bufsz_);
 }
 

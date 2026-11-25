@@ -18,26 +18,27 @@
 
 #pragma once
 
-#include "branches.hpp"
-#include "fs_path.hpp"
-#include "policy.hpp"
+#include "fileinfo.hpp"
+#include "rwlock.hpp"
 
-#include <string>
+#include <mutex>
 
 
-namespace fs
+// Relocation of a file whose write ran out of space. The handle group
+// and its locks are described in fileinfo.hpp.
+namespace moveonenospc
 {
-  int
-  movefile_and_open(const Policy::Create &policy,
-                    const Branches::Ptr  &branches_,
-                    const fs::path       &branchpath,
-                    const fs::path       &fusepath,
-                    const int             origfd);
+  // fi's group lock taken exclusively, if a move could relieve its
+  // ENOSPC: its node has a group and moveonenospc is still enabled.
+  // Otherwise an empty lock, so a write that can't be relocated doesn't
+  // hold off every handle's writes.
+  std::unique_lock<RWLock>
+  lock_for_move(const FileInfo *fi);
 
+  // Copy the file fi writes to onto a branch with room, remove the
+  // source and switch every handle of fi's group to the copy. Call with
+  // the lock above held. Returns 0 once fi writes to the copy, else a
+  // negative errno.
   int
-  movefile_and_open_as_root(const Policy::Create &policy,
-                            const Branches::Ptr  &branches_,
-                            const fs::path       &branchpath,
-                            const fs::path       &fusepath,
-                            int                   origfd);
+  relocate(FileInfo *fi);
 }

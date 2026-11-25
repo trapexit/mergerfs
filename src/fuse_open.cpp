@@ -43,6 +43,7 @@
   1. First, we check if an entry already exists (using visit())
   2. If it exists, we increment ref_count and create a new per-handle
      FileInfo by re-opening the canonical file descriptor
+     (FileInfo::reopen, which a moveonenospc relocation cannot miss)
   3. If it doesn't exist, we create a new FileInfo and try to insert it
   4. If insertion fails (another thread inserted first), we clean up
      and retry (because to use passthrough it MUST be the same
@@ -51,7 +52,7 @@
   THE RETRY LOOP
   --------------
 
-  The MAX_OPEN_RETRIES loop (lines ~294-380) handles the race where multiple
+  The MAX_OPEN_RETRIES loop handles the race where multiple
   threads try to open the same file simultaneously:
 
   Thread A: visit() -> no entry -> open file -> try_emplace() -> SUCCESS
@@ -295,7 +296,7 @@ _open_path(const fs::path    &filepath_,
   if(fd < 0)
     return fd;
 
-  fi = new FileInfo(fd,branch_,fusepath_,ffi_->direct_io);
+  fi = new FileInfo(fd,*branch_,fusepath_,ffi_->direct_io);
 
   ffi_->fh = fi->to_fh();
 
@@ -304,19 +305,16 @@ _open_path(const fs::path    &filepath_,
 
 static
 int
-_open_fd(const int         fd_,
-         const Branch     *branch_,
+_open_fd(const FileInfo   *canonical_,
          const fs::path   &fusepath_,
          fuse_file_info_t *ffi_)
 {
-  int fd;
+  int rv;
   FileInfo *fi;
 
-  fd = fs::open_fd(fd_,ffi_->flags);
-  if(fd < 0)
-    return fd;
-
-  fi = new FileInfo(fd,branch_,fusepath_,ffi_->direct_io);
+  rv = FileInfo::reopen(*canonical_,fusepath_,ffi_->flags,ffi_->direct_io,&fi);
+  if(rv < 0)
+    return rv;
 
   ffi_->fh = fi->to_fh();
 
@@ -405,10 +403,7 @@ _open(const fuse_req_ctx_t *ctx_,
       // If the file is already open...
       if(fi)
         {
-          rv = ::_open_fd(fi->fd,
-                          &fi->branch,
-                          fusepath_,
-                          ffi_);
+          rv = ::_open_fd(fi,fusepath_,ffi_);
 
           // If we fail to reopen the already open file we need to
           // treat it similarly to fuse_release. Since we increased
@@ -474,16 +469,15 @@ _open(const fuse_req_ctx_t *ctx_,
           break;
         }
 
-      bool inserted = of.try_emplace(ctx_->nodeid,
-                                     backing_id,
-                                     fi);
+      bool inserted = state.insert_open_file(ctx_->nodeid,
+                                             backing_id,
+                                             fi);
       if(inserted)
         return 0;
 
       // Failed to insert because another thread beat us to
       // it. Cleanup the resources and try it all again.
       FUSE::passthrough_close(backing_id);
-      fs::close(fi->fd);
       delete fi;
       ffi_->fh = 0;
 

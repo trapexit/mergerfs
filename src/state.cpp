@@ -18,9 +18,22 @@
 
 #include "state.hpp"
 
+#include "config.hpp"
 #include "errno.hpp"
 
 State state;
+
+bool
+State::insert_open_file(const u64        nodeid_,
+                        const int        backing_id_,
+                        FileInfo * const fi_)
+{
+  // A passthrough ID stays on the original file and cannot be switched.
+  if(!fuse_backing_id_is_valid(backing_id_) && cfg.moveonenospc.policy())
+    fi_->make_movable();
+
+  return open_files.try_emplace(nodeid_,backing_id_,fi_);
+}
 
 // static
 // void

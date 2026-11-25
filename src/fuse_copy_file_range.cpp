@@ -69,6 +69,10 @@ FUSE::copy_file_range(const fuse_req_ctx_t   *ctx_,
   if(not dst_fi)
     return -EBADF;
 
+  // Only the destination changes. The source is only read, which needs
+  // no lock: moveonenospc switches descriptors with dup2.
+  auto lk = dst_fi->lock_for_change();
+
   return ::_copy_file_range(src_fi->fd,
                             src_off_,
                             dst_fi->fd,

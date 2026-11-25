@@ -18,6 +18,9 @@
 
 #pragma once
 
+#include "fs_path.hpp"
+#include "str.hpp"
+
 #include <string>
 
 // Branch-relative directory where the rename-exdev fallback stages an
@@ -27,4 +30,13 @@
 namespace rename_exdev
 {
   static const std::string STAGING_DIR = ".mergerfs_rename_exdev";
+
+  inline
+  bool
+  is_staged(const fs::path &fusepath_)
+  {
+    static const std::string prefix = STAGING_DIR + '/';
+
+    return str::startswith(fusepath_.native(),prefix);
+  }
 }

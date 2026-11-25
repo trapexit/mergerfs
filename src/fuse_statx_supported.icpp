@@ -218,6 +218,7 @@ _statx(const FileInfo    *fi_,
        struct fuse_statx *st_)
 {
   int rv;
+  auto lk = fi_->lock_for_attr();
 
   rv = fs::statx(fi_->fd,
                  "",

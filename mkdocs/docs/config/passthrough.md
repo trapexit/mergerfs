@@ -24,8 +24,13 @@ This performance does come at the cost of some functionality as
 `mergerfs` no longer has control over reads and writes which means all
 features related to read/write are affected.
 
-* [moveonenospc](moveonenospc.md): Does not work because errors are
-  not reported back to `mergerfs`.
+* [moveonenospc](moveonenospc.md): A file opened with a passthrough
+  backing ID is never relocated, as the kernel keeps reading and
+  writing the original file through that ID. A file gets the ID from
+  its first open, when no handle has it open yet, and keeps it until
+  all of its handles are closed. With `passthrough.io=rw` that is every
+  file; with `ro` or `wo`, a file first opened read-only or write-only.
+  A file first opened any other way is relocated as usual.
 * nullrw: Since `mergerfs` no longer receives read/write requests
   there is no read or write to ignore.
 * [readahead](readahead.md): Still affects the `readahead` values of

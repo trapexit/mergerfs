@@ -276,9 +276,18 @@ _postprocess_and_print_warnings()
           cfg.cache_writeback = false;
         }
 
-      if(cfg.moveonenospc.enabled == true)
+      // A file opened with a passthrough backing ID is never relocated.
+      if(cfg.moveonenospc.policy())
         {
-          SysLog::warning("'moveonenospc' will not function when 'passthrough' is enabled");
+          if(cfg.passthrough_io == PassthroughIO::ENUM::RO)
+            SysLog::warning("'moveonenospc' will not relocate files first opened"
+                            " read-only while 'passthrough.io=ro'");
+          else if(cfg.passthrough_io == PassthroughIO::ENUM::WO)
+            SysLog::warning("'moveonenospc' will not relocate files first opened"
+                            " write-only while 'passthrough.io=wo'");
+          else
+            SysLog::warning("'moveonenospc' will not relocate files"
+                            " while 'passthrough.io=rw'");
         }
     }
 }

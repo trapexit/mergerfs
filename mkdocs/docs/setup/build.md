@@ -45,7 +45,8 @@ Distributions that enforce RPM signature checking reject the unsigned
 local build. When installing a locally built RPM that you built and
 trust, pass `--nosignature` to `rpm`.
 
-mergerfs requires a C++20 compiler and the system `g++` on RHEL /
+mergerfs requires a C++20 compiler and standard library that support
+atomic waiting, such as GCC 11 or newer. The system `g++` on RHEL /
 Rocky 8 is too old. On RHEL / Rocky `install-build-pkgs` installs the
 newest GCC Toolset when it is newer than the system compiler, and the
 Rocky Linux container builds use it. When `CXX` is unset and the

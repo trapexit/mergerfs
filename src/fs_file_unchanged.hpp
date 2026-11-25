@@ -18,37 +18,25 @@
 
 #pragma once
 
-#include "fs_fstat.hpp"
-
-#define FS_FILE_CHANGED   0
-#define FS_FILE_UNCHANGED 1
+#include <sys/stat.h>
 
 namespace fs
 {
+  // Whether new_st_ describes another file than orig_st_, or the same
+  // file with other contents or metadata. ctime catches attribute and
+  // xattr changes, which leave size and mtime alone.
   static
   inline
-  int
-  file_changed(const int          fd_,
-               const struct stat &orig_st_)
+  bool
+  file_changed(const struct stat &orig_st_,
+               const struct stat &new_st_)
   {
-    int rv;
-    struct stat new_st;
-
-    rv = fs::fstat(fd_,&new_st);
-    if(rv < 0)
-      return rv;
-
-    if(orig_st_.st_ino != new_st.st_ino)
-      return FS_FILE_CHANGED;
-    if(orig_st_.st_dev != new_st.st_dev)
-      return FS_FILE_CHANGED;
-    if(orig_st_.st_size != new_st.st_size)
-      return FS_FILE_CHANGED;
-    if(orig_st_.st_mtim.tv_sec != new_st.st_mtim.tv_sec)
-      return FS_FILE_CHANGED;
-    if(orig_st_.st_mtim.tv_nsec != new_st.st_mtim.tv_nsec)
-      return FS_FILE_CHANGED;
-
-    return FS_FILE_UNCHANGED;
+    return ((orig_st_.st_ino != new_st_.st_ino) ||
+            (orig_st_.st_dev != new_st_.st_dev) ||
+            (orig_st_.st_size != new_st_.st_size) ||
+            (orig_st_.st_mtim.tv_sec != new_st_.st_mtim.tv_sec) ||
+            (orig_st_.st_mtim.tv_nsec != new_st_.st_mtim.tv_nsec) ||
+            (orig_st_.st_ctim.tv_sec != new_st_.st_ctim.tv_sec) ||
+            (orig_st_.st_ctim.tv_nsec != new_st_.st_ctim.tv_nsec));
   }
 }

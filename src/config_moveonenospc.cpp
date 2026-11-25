@@ -26,6 +26,7 @@ int
 MoveOnENOSPC::from_string(const std::string_view s_)
 {
   int rv;
+  bool enabled;
   std::string s;
   Policy::CreateImpl *tmp;
 
@@ -33,7 +34,10 @@ MoveOnENOSPC::from_string(const std::string_view s_)
   if((rv == 0) && (enabled == true))
     s = "pfrd";
   ef((rv == 0) && (enabled == false))
-    return (enabled = false,0);
+    {
+      _data = nullptr;
+      return 0;
+    }
   ef(rv != 0)
     s = s_;
   else
@@ -43,8 +47,7 @@ MoveOnENOSPC::from_string(const std::string_view s_)
   if(tmp == NULL)
     return -EINVAL;
 
-  policy  = tmp;
-  enabled = true;
+  _data = tmp;
 
   return 0;
 }
@@ -52,7 +55,10 @@ MoveOnENOSPC::from_string(const std::string_view s_)
 std::string
 MoveOnENOSPC::to_string(void) const
 {
-  if(enabled)
-    return policy.name();
+  const Policy::Create create = policy();
+
+  if(create)
+    return create.name();
+
   return "false";
 }

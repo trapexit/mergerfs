@@ -18,23 +18,17 @@
 
 #include "fuse_write.hpp"
 
-#include "config.hpp"
 #include "errno.hpp"
 #include "fileinfo.hpp"
-#include "fs_close.hpp"
-#include "fs_dup2.hpp"
-#include "fs_movefile_and_open.hpp"
 #include "fs_pwrite.hpp"
 #include "fs_pwriten.hpp"
 #include "ioprio.hpp"
+#include "moveonenospc.hpp"
 #include "state.hpp"
 
 #include "scope_guard/scope_guard.hpp"
 
 #include "fuse.h"
-
-#include <mutex>
-#include <shared_mutex>
 
 
 static
@@ -62,74 +56,33 @@ _written_or_err(const ssize_t written_,
   return (((written_ > 0) && short_ok_) ? written_ : err_);
 }
 
+// Runs attempt_, which writes what hasn't landed yet and returns its
+// error, with fi_'s group lock shared. If it runs out of space and a
+// move could help, retries with the lock exclusive, as another handle
+// may have completed the move while this one waited, then relocates the
+// file and tries once more.
+template<typename AttemptFn>
 static
-int
-_move_and_pwrite(const char   *buf_,
-                 const size_t  count_,
-                 const off_t   offset_,
-                 FileInfo     *fi_,
-                 int           err_)
+void
+_write_or_relocate(FileInfo  *fi_,
+                   AttemptFn  attempt_)
 {
-  int err;
-  ssize_t rv;
+  ssize_t err;
 
-  if(cfg.moveonenospc.enabled == false)
-    return err_;
+  {
+    auto slk = fi_->lock_for_change();
+    err = attempt_();
+  }
 
-  rv = fs::movefile_and_open_as_root(cfg.moveonenospc.policy,
-                                     cfg.branches,
-                                     fi_->branch.path,
-                                     fi_->fusepath,
-                                     fi_->fd);
-  if(rv < 0)
-    return err_;
+  if(not ::_out_of_space(err))
+    return;
 
-  err = fs::dup2(rv,fi_->fd);
-  fs::close(rv);
-  if(err < 0)
-    return err_;
+  auto ulk = moveonenospc::lock_for_move(fi_);
+  if(not ulk.owns_lock())
+    return;
 
-  return fs::pwrite(fi_->fd,buf_,count_,offset_);
-}
-
-static
-int
-_move_and_pwriten(char const    *buf_,
-                  size_t const   count_,
-                  off_t const    offset_,
-                  FileInfo      *fi_,
-                  ssize_t const  err_,
-                  ssize_t const  written_,
-                  bool const     short_ok_)
-{
-  int err;
-  ssize_t rv;
-
-  if(cfg.moveonenospc.enabled == false)
-    return ::_written_or_err(written_,err_,short_ok_);
-
-  rv = fs::movefile_and_open_as_root(cfg.moveonenospc.policy,
-                                     cfg.branches,
-                                     fi_->branch.path,
-                                     fi_->fusepath,
-                                     fi_->fd);
-  if(rv < 0)
-    return ::_written_or_err(written_,err_,short_ok_);
-
-  err = fs::dup2(rv,fi_->fd);
-  fs::close(rv);
-  if(err < 0)
-    return ::_written_or_err(written_,err_,short_ok_);
-
-  rv = fs::pwriten(fi_->fd,
-                   buf_ + written_,
-                   count_ - written_,
-                   offset_ + written_,
-                   &err);
-  if(err < 0)
-    return ::_written_or_err(written_ + rv,err,short_ok_);
-
-  return (written_ + rv);
+  if(::_out_of_space(attempt_()) && (moveonenospc::relocate(fi_) == 0))
+    attempt_();
 }
 
 // When in direct_io mode write's return value should match that of
@@ -158,68 +111,45 @@ _write(const fuse_req_ctx_t   *ctx_,
   if(not fi)
     return -EBADF;
 
-  // Concurrent writes can only happen if:
-  // 1) writeback-cache is enabled and using page caching
-  // 2) parallel_direct_writes is enabled and file has
-  // `direct_io=true`
-
-  ssize_t rv;
-  const bool short_ok = not ffi_->writepage;
-
   // Writeback must complete or fail regardless of the handle's cache
   // mode. A direct handle therefore takes the full-write path whenever
   // this request is a kernel page-cache flush rather than an application
   // write, for which a positive short count remains valid.
   if(fi->direct_io && !ffi_->writepage)
     {
-      {
-        std::shared_lock<std::shared_mutex> slk(fi->mutex);
-        rv = fs::pwrite(fi->fd,buf_,count_,offset_);
-      }
+      ssize_t rv;
 
-      if(not ::_out_of_space(rv))
-        return rv;
+      ::_write_or_relocate(fi,
+                           [&]()
+                           {
+                             rv = fs::pwrite(fi->fd,buf_,count_,offset_);
+                             return rv;
+                           });
 
-      std::unique_lock<std::shared_mutex> ulk(fi->mutex);
-      // Re-check under exclusive lock: another writer may have
-      // already moved the file and retired. If so the pwrite should
-      // now succeed without our own move call.
-      rv = fs::pwrite(fi->fd,buf_,count_,offset_);
-      if(::_out_of_space(rv))
-        rv = ::_move_and_pwrite(buf_,count_,offset_,fi,rv);
       return rv;
     }
-  else
-    {
-      int err;
-      ssize_t written;
 
-      {
-        std::shared_lock<std::shared_mutex> slk(fi->mutex);
-        written = fs::pwriten(fi->fd,buf_,count_,offset_,&err);
-      }
+  int err;
+  ssize_t written = 0;
+  const bool short_ok = not ffi_->writepage;
 
-      if(err == 0)
-        return written;
-      if(not ::_out_of_space(err))
-        return ::_written_or_err(written,err,short_ok);
+  // Each attempt writes only the suffix which hasn't landed yet:
+  // replaying a written prefix would duplicate it on O_APPEND handles.
+  ::_write_or_relocate(fi,
+                       [&]()
+                       {
+                         written += fs::pwriten(fi->fd,
+                                                buf_ + written,
+                                                count_ - written,
+                                                offset_ + written,
+                                                &err);
+                         return err;
+                       });
 
-      std::unique_lock<std::shared_mutex> ulk(fi->mutex);
-      // Re-check the remaining suffix under exclusive lock as another move
-      // may have already run. Replaying a written prefix would duplicate
-      // data on O_APPEND handles.
-      written += fs::pwriten(fi->fd,
-                             buf_ + written,
-                             count_ - written,
-                             offset_ + written,
-                             &err);
-      if(err == 0)
-        return written;
-      if(not ::_out_of_space(err))
-        return ::_written_or_err(written,err,short_ok);
+  if(err == 0)
+    return written;
 
-      return ::_move_and_pwriten(buf_,count_,offset_,fi,err,written,short_ok);
-    }
+  return ::_written_or_err(written,err,short_ok);
 }
 
 int

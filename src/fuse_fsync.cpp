@@ -63,5 +63,8 @@ FUSE::fsync(const fuse_req_ctx_t *ctx_,
   if(not fi)
     return -EBADF;
 
+  // No group lock: a move makes its copy durable before removing the
+  // original, so syncing either one is enough, and dup2 keeps fi->fd
+  // valid across the switch.
   return ::_fsync(fi->fd,isdatasync_);
 }

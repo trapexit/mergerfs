@@ -5,7 +5,8 @@
 #include "fs_clonepath.hpp"
 #include "fs_copyfile.hpp"
 #include "fs_inode.hpp"
-#include "fs_movefile_and_open.hpp"
+#include "fs_movefile.hpp"
+#include "fs_open_fd.hpp"
 #include "fs_statvfs_cache.hpp"
 #include "from_string.hpp"
 #include "fuse_link.hpp"
@@ -16,6 +17,7 @@
 #include "hashset.hpp"
 #include "num.hpp"
 #include "policies.hpp"
+#include "procfs.hpp"
 #include "rapidhash/rapidhash.h"
 #include "rnd.hpp"
 #include "scope_guard/scope_guard.hpp"
@@ -70,8 +72,11 @@ test_direct_handle_writepage_error()
   TEST_ASSERT(::setrlimit(RLIMIT_FSIZE,&limit) == 0);
   DEFER { ::setrlimit(RLIMIT_FSIZE,&saved); };
 
+  // The handle owns its descriptor; the file keeps its own.
+  const int handle_fd = ::dup(fd);
+  TEST_ASSERT(handle_fd >= 0);
   Branch branch;
-  FileInfo fi(fd,branch,"file",true);
+  FileInfo fi(handle_fd,branch,"file",true);
   fuse_req_ctx_t ctx = {};
   fuse_file_info_t ffi = {};
   ffi.fh = fi.to_fh();
@@ -1445,14 +1450,22 @@ test_config_moveonenospc()
 {
   MoveOnENOSPC m(false);
 
+  TEST_CHECK(!m.policy());
   TEST_CHECK(m.to_string() == "false");
   TEST_CHECK(m.from_string("mfs") == 0);
+  TEST_CHECK(m.policy());
   TEST_CHECK(m.to_string() == "mfs");
   TEST_CHECK(m.from_string("mspmfs") == 0);
   TEST_CHECK(m.to_string() == "mspmfs");
   TEST_CHECK(m.from_string("true") == 0);
   TEST_CHECK(m.to_string() == "pfrd");
   TEST_CHECK(m.from_string("blah") == -EINVAL);
+  // An invalid value must leave the previous setting in force.
+  TEST_CHECK(m.policy());
+  TEST_CHECK(m.to_string() == "pfrd");
+  TEST_CHECK(m.from_string("false") == 0);
+  TEST_CHECK(!m.policy());
+  TEST_CHECK(m.to_string() == "false");
 }
 
 void
@@ -4036,6 +4049,61 @@ test_fs_copyfile_source_changes_cleanup_tmpfiles()
   std::filesystem::remove_all(tmp_dir);
 }
 
+// Opens a read-write descriptor of the copy and switches nothing.
+struct ReopenCopyHooks final : public fs::MoveHooks
+{
+  int
+  check() final
+  {
+    return 0;
+  }
+
+  int
+  prepare(const int       dstfd_,
+          const fs::path &) noexcept final
+  {
+    fd = fs::open_fd(dstfd_,O_RDWR);
+    return ((fd < 0) ? fd : 0);
+  }
+
+  void
+  commit() noexcept final
+  {
+  }
+
+  int fd = -1;
+};
+
+// Move the file fd_ describes and return a read-write descriptor of
+// the copy, or a negative errno.
+static
+int
+_movefile_fd(const Policy::Create &policy_,
+             const Branches::Ptr  &branches_,
+             const fs::path       &branchpath_,
+             const fs::path       &fusepath_,
+             const int             fd_)
+{
+  int rv;
+  ReopenCopyHooks hooks;
+
+  // fs::open_fd reopens through /proc/self/fd on Linux.
+#ifdef __linux__
+  procfs::init();
+  DEFER { procfs::shutdown(); };
+#endif
+
+  rv = fs::movefile(policy_,branches_,branchpath_,fusepath_,fd_,hooks);
+  if(rv < 0)
+    {
+      if(hooks.fd >= 0)
+        ::close(hooks.fd);
+      return rv;
+    }
+
+  return hooks.fd;
+}
+
 static
 std::string
 _file_contents(const fs::path &path_)
@@ -4048,6 +4116,51 @@ _file_contents(const fs::path &path_)
   return contents.str();
 }
 
+void
+test_fs_movefile_direct_io()
+{
+  // A disk-backed /tmp and a tmpfs destination exercise the read/write
+  // fallback when the filesystems cannot clone or use copy_file_range.
+  if(::access("/dev/shm",W_OK|X_OK) < 0)
+    return;
+  char src_dir[] = "/tmp/mergerfs-test-direct-XXXXXX";
+  char dst_dir[] = "/dev/shm/mergerfs-test-direct-XXXXXX";
+  if(!TEST_CHECK(::mkdtemp(src_dir) != nullptr))
+    return;
+  DEFER { std::filesystem::remove_all(src_dir); };
+  if(!TEST_CHECK(::mkdtemp(dst_dir) != nullptr))
+    return;
+  DEFER { std::filesystem::remove_all(dst_dir); };
+
+  const fs::path src = fs::path(src_dir) / "file";
+  const fs::path dst = fs::path(dst_dir) / "file";
+  const std::string data = "direct I/O relocation\n";
+  std::ofstream(src,std::ios::binary) << data;
+  const int fd = ::open(src.c_str(),O_RDWR|O_DIRECT);
+  if((fd < 0) && ((errno == EINVAL) || (errno == EOPNOTSUPP)))
+    return;
+  if(!TEST_CHECK(fd >= 0))
+    return;
+  DEFER { ::close(fd); };
+
+  Branches branches;
+  branches.minfreespace = 0;
+  if(!TEST_CHECK(branches.from_string(std::string(src_dir) + ":" + dst_dir) == 0))
+    return;
+  const Policy::Create ff(&Policies::Create::ff);
+  const int moved = ::_movefile_fd(ff,branches,src_dir,"file",fd);
+  if(!TEST_CHECK(moved >= 0))
+    {
+      TEST_MSG("movefile: %d",moved);
+      return;
+    }
+  ::close(moved);
+  TEST_CHECK(!std::filesystem::exists(src));
+  TEST_CHECK(_file_contents(dst) == data);
+  const int flags = ::fcntl(fd,F_GETFL);
+  TEST_CHECK((flags >= 0) && (flags & O_DIRECT));
+}
+
 // moveonenospc must never pick the branch the file is already on, by
 // its own path or by another path to the same directory (a bind mount;
 // a symlink stands in for one here). The copy would be renamed over
@@ -4055,7 +4168,7 @@ _file_contents(const fs::path &path_)
 // create policy runs, so a policy that picks one branch (ff here)
 // chooses another one rather than nothing.
 void
-test_fs_movefile_and_open_same_branch()
+test_fs_movefile_same_branch()
 {
   char tmp_template[] = "/tmp/mergerfs-test-movefile-same-XXXXXX";
   if(::mkdtemp(tmp_template) == nullptr)
@@ -4115,7 +4228,7 @@ test_fs_movefile_and_open_same_branch()
     ptr->front().path = first_;
     ptr->back().path  = second_;
 
-    return fs::movefile_and_open(ff,ptr,src,"file",fd);
+    return ::_movefile_fd(ff,ptr,src,"file",fd);
   };
 
   // Every branch is the source: refused, file left alone.
@@ -4158,7 +4271,7 @@ test_fs_movefile_and_open_same_branch()
 // directory but not the file yet. Given the file's own path they found
 // nothing, so the write kept failing with ENOSPC.
 void
-test_fs_movefile_and_open_existing_path_policies()
+test_fs_movefile_existing_path_policies()
 {
   char tmp_template[] = "/tmp/mergerfs-test-movefile-ep-XXXXXX";
   if(::mkdtemp(tmp_template) == nullptr)
@@ -4216,7 +4329,7 @@ test_fs_movefile_and_open_existing_path_policies()
         TEST_CHECK(branches.from_string(src.string() + ":" + other.string()) == 0);
         Branches::Ptr ptr = branches;
 
-        rv = fs::movefile_and_open(policy,ptr,src,relpath,fd);
+        rv = ::_movefile_fd(policy,ptr,src,relpath,fd);
         TEST_CHECK(rv >= 0);
         TEST_MSG("policy: %s; path: %s; rv: %d",entry.name,relpath,rv);
         if(rv >= 0)
@@ -5080,8 +5193,9 @@ TEST_LIST =
     {"fuse_symlink_request_ownership",test_fuse_symlink_request_ownership},
     {"fs_copyfile_basic",test_fs_copyfile_basic},
     {"fs_copyfile_source_changes_cleanup_tmpfiles",test_fs_copyfile_source_changes_cleanup_tmpfiles},
-    {"fs_movefile_and_open_same_branch",test_fs_movefile_and_open_same_branch},
-    {"fs_movefile_and_open_existing_path_policies",test_fs_movefile_and_open_existing_path_policies},
+    {"fs_movefile_same_branch",test_fs_movefile_same_branch},
+   {"fs_movefile_direct_io",test_fs_movefile_direct_io},
+    {"fs_movefile_existing_path_policies",test_fs_movefile_existing_path_policies},
     {"direct_handle_writepage_error",test_direct_handle_writepage_error},
     {"readdir_factory_rejects_oversized_counts",test_readdir_factory_rejects_oversized_counts},
     {"statvfs_cache_failure_not_served_as_success",test_statvfs_cache_failure_not_served_as_success},

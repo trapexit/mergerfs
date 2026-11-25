@@ -137,6 +137,16 @@ public:
     return fi;
   }
 
+  // Publishes fi_, the first handle of nodeid_, with the passthrough
+  // backing ID its open was given. A node that can be relocated by
+  // moveonenospc gets its group here, before any other thread can
+  // reach fi_ (see fileinfo.hpp). False if another open inserted the
+  // node first.
+  bool
+  insert_open_file(const u64        nodeid_,
+                   const int        backing_id_,
+                   FileInfo * const fi_);
+
 public:
   struct GetSet
   {

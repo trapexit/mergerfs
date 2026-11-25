@@ -34,6 +34,7 @@ _fgetattr(const FileInfo  *fi_,
           struct stat     *st_)
 {
   int rv;
+  auto lk = fi_->lock_for_attr();
 
   rv = fs::fstat(fi_->fd,st_);
   if(rv < 0)

@@ -61,6 +61,7 @@ FUSE::fallocate(const fuse_req_ctx_t *ctx_,
   if(not fi)
     return -EBADF;
 
+  auto lk = fi->lock_for_change();
   return ::_fallocate(fi->fd,
                       mode_,
                       offset_,

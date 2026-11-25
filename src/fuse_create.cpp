@@ -52,7 +52,6 @@
 #include "errno.hpp"
 #include "fileinfo.hpp"
 #include "fs_acl.hpp"
-#include "fs_close.hpp"
 #include "fs_clonepath.hpp"
 #include "fs_open.hpp"
 #include "fs_open_as.hpp"
@@ -262,8 +261,6 @@ _create(const fuse_req_ctx_t *ctx_,
         mode_t                mode_,
         fuse_file_info_t     *ffi_)
 {
-  auto &of = state.open_files;
-
   ::_config_to_ffi_flags(ctx_->pid,ffi_);
   if(cfg.cache_writeback)
     ::_tweak_flags_cache_writeback(&ffi_->flags);
@@ -318,9 +315,9 @@ _create(const fuse_req_ctx_t *ctx_,
       break;
     }
 
-  bool inserted = of.try_emplace(ctx_->nodeid,
-                                 backing_id,
-                                 fi);
+  bool inserted = state.insert_open_file(ctx_->nodeid,
+                                         backing_id,
+                                         fi);
 
   // Really. This should never happen. FUSE should not be allowing a
   // create for an existing nodeid. mergerfs doesn't reuse nodeids. It
@@ -330,7 +327,6 @@ _create(const fuse_req_ctx_t *ctx_,
       const char *msg = "nodeid already exists in open_files map";
 
       FUSE::passthrough_close(backing_id);
-      fs::close(fi->fd);
       delete fi;
       ffi_->fh = 0;
 
