@@ -97,6 +97,12 @@ this also means certain mergerfs features that work by interrupting
 the read/write workflow, such as
 [moveonenospc](config/moveonenospc.md), will no longer work.
 
+`fopen` and `fopen64` redirect modes beginning with `r`, including
+`r+`, without rewriting the mode. They keep the original stream for
+`w`, `a`, or any mode containing `x`: opening the branch path a second
+time could truncate a file twice or recreate a name that no longer
+exists. Writes on a retained stream still go through mergerfs.
+
 Also, understand that this will only work on dynamically linked
 software (that is dynamically linked with the same general libc version
 as the software being used with it.) Anything statically compiled will

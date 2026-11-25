@@ -40,6 +40,16 @@
 #endif
 #include <unistd.h>
 
+// Unary + applies the same integer promotion as a variadic argument.
+typedef __typeof__(+(mode_t)0) OpenModeArg;
+
+static
+int
+_open_needs_mode(const int flags_)
+{
+  return ((flags_ & O_CREAT) || (O_TMPFILE && ((flags_ & O_TMPFILE) == O_TMPFILE)));
+}
+
 typedef char IOCTL_BUF[4096];
 #define IOCTL_APP_TYPE  0xDF
 #define IOCTL_FILE_INFO _IOWR(IOCTL_APP_TYPE,0,IOCTL_BUF)
@@ -77,31 +87,20 @@ get_underlying_filepath(int     fd_,
                         char   *filepath_,
                         size_t  filepath_size_)
 {
-  int rv;
+  ssize_t rv;
 
+#ifdef __FreeBSD__
+  rv = extattr_get_fd(fd_,EXTATTR_NAMESPACE_USER,"mergerfs.fullpath",filepath_,filepath_size_);
+#else
   rv = fgetxattr(fd_,"user.mergerfs.fullpath",filepath_,filepath_size_);
-  if(rv == -1)
+#endif
+  if((rv <= 0) || ((size_t)rv >= filepath_size_))
     return -1;
 
+  // The virtual xattr contains pathname bytes, not a trailing NUL.
+  filepath_[rv] = '\0';
+
   return rv;
-}
-
-static
-void
-strip_exec(const char *orig_mode_,
-           char       *new_mode_)
-{
-  size_t i;
-  size_t j;
-
-  for(i = j = 0; orig_mode_[i]; i++)
-    {
-      if(orig_mode_[i] == 'x')
-        continue;
-      new_mode_[j++] = orig_mode_[i];
-    }
-
-  new_mode_[j] = '\0';
 }
 
 #ifndef _FILE_OFFSET_BITS
@@ -118,11 +117,11 @@ open(const char *pathname_,
   LOAD_FUNC(open);
 
   mode = 0;
-  if(flags_ & (O_CREAT|O_TMPFILE))
+  if(_open_needs_mode(flags_))
     {
       va_list args;
       va_start(args,flags_);
-      mode = va_arg(args,mode_t);
+      mode = va_arg(args,OpenModeArg);
       va_end(args);
     }
 
@@ -143,7 +142,8 @@ open(const char *pathname_,
   if(rv == -1)
     return fd;
 
-  flags_ &= ~(O_EXCL|O_CREAT);
+  // Truncation already happened on the mergerfs open; do not repeat it.
+  flags_ &= ~(O_EXCL|O_CREAT|O_TRUNC);
   rv = _libc_open(real_pathname,flags_,mode);
   if(rv == -1)
     return fd;
@@ -167,11 +167,11 @@ open64(const char *pathname_,
   LOAD_FUNC(open64);
 
   mode = 0;
-  if(flags_ & (O_CREAT|O_TMPFILE))
+  if(_open_needs_mode(flags_))
     {
       va_list args;
       va_start(args,flags_);
-      mode = va_arg(args,mode_t);
+      mode = va_arg(args,OpenModeArg);
       va_end(args);
     }
 
@@ -192,7 +192,8 @@ open64(const char *pathname_,
   if(rv == -1)
     return fd;
 
-  flags_ &= ~(O_EXCL|O_CREAT);
+  // Truncation already happened on the mergerfs open; do not repeat it.
+  flags_ &= ~(O_EXCL|O_CREAT|O_TRUNC);
   rv = _libc_open64(real_pathname,flags_,mode);
   if(rv == -1)
     return fd;
@@ -217,11 +218,11 @@ openat(int         dirfd_,
   LOAD_FUNC(openat);
 
   mode = 0;
-  if(flags_ & (O_CREAT|O_TMPFILE))
+  if(_open_needs_mode(flags_))
     {
       va_list args;
       va_start(args,flags_);
-      mode = va_arg(args,mode_t);
+      mode = va_arg(args,OpenModeArg);
       va_end(args);
     }
 
@@ -242,7 +243,8 @@ openat(int         dirfd_,
   if(rv == -1)
     return fd;
 
-  flags_ &= ~(O_EXCL|O_CREAT);
+  // Truncation already happened on the mergerfs open; do not repeat it.
+  flags_ &= ~(O_EXCL|O_CREAT|O_TRUNC);
   rv = _libc_openat(dirfd_,real_pathname,flags_,mode);
   if(rv == -1)
     return fd;
@@ -267,11 +269,11 @@ openat64(int         dirfd_,
   LOAD_FUNC(openat64);
 
   mode = 0;
-  if(flags_ & (O_CREAT|O_TMPFILE))
+  if(_open_needs_mode(flags_))
     {
       va_list args;
       va_start(args,flags_);
-      mode = va_arg(args,mode_t);
+      mode = va_arg(args,OpenModeArg);
       va_end(args);
     }
 
@@ -292,7 +294,8 @@ openat64(int         dirfd_,
   if(rv == -1)
     return fd;
 
-  flags_ &= ~(O_EXCL|O_CREAT);
+  // Truncation already happened on the mergerfs open; do not repeat it.
+  flags_ &= ~(O_EXCL|O_CREAT|O_TRUNC);
   rv = _libc_openat64(dirfd_,real_pathname,flags_,mode);
   if(rv == -1)
     return fd;
@@ -302,16 +305,54 @@ openat64(int         dirfd_,
   return rv;
 }
 
+// Replaying a creating or truncating mode could recreate a vanished
+// name or truncate an existing file twice. Only redirect read modes.
+static
+FILE*
+_fopen_try_backing_stream(FILE        *f_,
+                          const char  *mode_,
+                          fopen_func_t fopen_func_)
+{
+  int         fd;
+  int         rv;
+  FILE       *f2;
+  char        real_pathname[PATH_MAX];
+  struct stat st;
+
+  if((mode_[0] != 'r') || (strchr(mode_,'x') != NULL))
+    return f_;
+
+  fd = fileno(f_);
+  if(fd == -1)
+    return f_;
+
+  rv = fstat(fd,&st);
+  if(rv == -1)
+    return f_;
+
+  if((st.st_mode & S_IFMT) != S_IFREG)
+    return f_;
+
+  rv = get_underlying_filepath(fd,real_pathname,sizeof(real_pathname));
+  if(rv == -1)
+    return f_;
+
+  f2 = fopen_func_(real_pathname,mode_);
+  if(f2 == NULL)
+    return f_;
+
+  fclose(f_);
+
+  return f2;
+}
+
+
 #ifndef _FILE_OFFSET_BITS
 FILE*
 fopen(const char *pathname_,
       const char *mode_)
 {
-  int fd;
-  int rv;
   FILE *f;
-  FILE *f2;
-  struct stat st;
 
   LOAD_FUNC(fopen);
 
@@ -319,30 +360,7 @@ fopen(const char *pathname_,
   if(f == NULL)
     return NULL;
 
-  fd = fileno(f);
-  if(fd == -1)
-    return f;
-
-  rv = fstat(fd,&st);
-  if(rv == -1)
-    return f;
-  if((st.st_mode & S_IFMT) != S_IFREG)
-    return f;
-
-  char real_pathname[PATH_MAX];
-  rv = get_underlying_filepath(fd,real_pathname,sizeof(real_pathname));
-  if(rv == -1)
-    return f;
-
-  char new_mode[64];
-  strip_exec(mode_,new_mode);
-  f2 = _libc_fopen(real_pathname,new_mode);
-  if(f2 == NULL)
-    return f;
-
-  fclose(f);
-
-  return f2;
+  return _fopen_try_backing_stream(f,mode_,_libc_fopen);
 }
 #endif
 
@@ -350,11 +368,7 @@ FILE*
 fopen64(const char *pathname_,
         const char *mode_)
 {
-  int fd;
-  int rv;
   FILE *f;
-  FILE *f2;
-  struct stat st;
 
   LOAD_FUNC(fopen64);
 
@@ -362,30 +376,7 @@ fopen64(const char *pathname_,
   if(f == NULL)
     return NULL;
 
-  fd = fileno(f);
-  if(fd == -1)
-    return f;
-
-  rv = fstat(fd,&st);
-  if(rv == -1)
-    return f;
-  if((st.st_mode & S_IFMT) != S_IFREG)
-    return f;
-
-  char real_pathname[PATH_MAX];
-  rv = get_underlying_filepath(fd,real_pathname,sizeof(real_pathname));
-  if(rv == -1)
-    return f;
-
-  char new_mode[64];
-  strip_exec(mode_,new_mode);
-  f2 = _libc_fopen64(real_pathname,new_mode);
-  if(f2 == NULL)
-    return f;
-
-  fclose(f);
-
-  return f2;
+  return _fopen_try_backing_stream(f,mode_,_libc_fopen64);
 }
 
 #ifndef _FILE_OFFSET_BITS
@@ -397,6 +388,7 @@ creat(const char *pathname_,
   int rv;
 
   LOAD_FUNC(creat);
+  LOAD_FUNC(open);
 
   fd = _libc_creat(pathname_,mode_);
   if(fd == -1)
@@ -407,7 +399,8 @@ creat(const char *pathname_,
   if(rv == -1)
     return fd;
 
-  rv = _libc_creat(real_pathname,mode_);
+  // The mergerfs creat already created and truncated the backing file.
+  rv = _libc_open(real_pathname,O_WRONLY);
   if(rv == -1)
     return fd;
 
@@ -425,6 +418,7 @@ creat64(const char *pathname_,
   int rv;
 
   LOAD_FUNC(creat64);
+  LOAD_FUNC(open64);
 
   fd = _libc_creat64(pathname_,mode_);
   if(fd == -1)
@@ -435,7 +429,8 @@ creat64(const char *pathname_,
   if(rv == -1)
     return fd;
 
-  rv = _libc_creat64(real_pathname,mode_);
+  // The mergerfs creat already created and truncated the backing file.
+  rv = _libc_open64(real_pathname,O_WRONLY);
   if(rv == -1)
     return fd;
 
