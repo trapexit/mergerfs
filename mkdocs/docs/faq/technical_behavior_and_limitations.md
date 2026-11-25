@@ -261,11 +261,21 @@ As of v2.42.0 mergerfs now runs as root more generally. Either
 changing credentials when creating files (Linux) or chown'ing them
 after creation (FreeBSD).
 
-The optional EXDEV link and rename fallbacks create replacement
-symlinks under daemon credentials and then preserve the source inode's
-UID and GID. They do not use the link or rename request's UID/GID:
-these may be invalid with `allow-idmap`. Ordinary symlink creation
-continues to use the creation request's credentials.
+The optional EXDEV link and rename fallbacks preserve the source inode's
+UID and GID by preparing the replacement in the daemon-private
+`.mergerfs_symlink_exdev` staging directory at the branch root.
+Inherited setgid mode is cleared on the pinned staging directory before
+source-credential creation. Any remaining correction uses the pinned
+replacement descriptor. Linux publishes with a no-replace rename or a
+hard link from the private staging directory. FreeBSD uses descriptor-
+based ownership correction and a hard link. No ownership correction
+is made through a public pathname.
+
+If the source IDs cannot be represented, or the verified replacement
+cannot be published, mergerfs fails the fallback instead of creating a
+link with different ownership. It never uses the link or rename request's
+UID/GID, which may be invalid with `allow-idmap`. Ordinary symlink
+creation continues to use the creation request's credentials.
 
 As a result of this change it is now necessary for the FUSE
 `default_permissions` feature be used for proper entitlements

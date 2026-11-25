@@ -26,5 +26,6 @@ namespace FUSE
   int
   rename(const fuse_req_ctx_t *ctx,
          const char           *from,
-         const char           *to);
+         const char           *to,
+         char                **relocated = nullptr);
 }

@@ -89,9 +89,17 @@ struct fuse_operations
                  const char *,
                  struct stat *,
                  fuse_timeouts_t *);
+  /*
+    If the filesystem could not move the source to newpath and instead
+    moved it elsewhere and put a different object at newpath (as
+    mergerfs' rename-exdev fallback does) it should set *relocated to a
+    malloc()ed copy of the source's new path, relative to the mount
+    root and without a leading '/'. It is freed by the caller.
+  */
   int (*rename)(const fuse_req_ctx_t *,
-                const char *,
-                const char *);
+                const char *oldpath,
+                const char *newpath,
+                char      **relocated);
   int (*link)(const fuse_req_ctx_t *,
               const char *,
               const char *,

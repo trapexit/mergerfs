@@ -406,13 +406,12 @@ remerge_name()
     }
 }
 
+// Detach from the name bucket without changing the use count. The caller
+// either transfers the node to a new bucket or drops the old reference.
 static
 void
-unhash_name(node_t *node)
+unlink_name(node_t *node)
 {
-  if(not (node && node->name && node->parent))
-    return;
-
   size_t   hash  = name_hash(node->parent->nodeid,node->name);
   node_t **nodep = &f.name_table.array[hash];
 
@@ -423,19 +422,39 @@ unhash_name(node_t *node)
 
       *nodep = node->name_next;
       node->name_next = NULL;
-      unref_node(node->parent);
-      free(node->name);
-      node->name = NULL;
-      node->parent = NULL;
-      f.name_table.use--;
-
-      if(f.name_table.use < f.name_table.size / 4)
-        remerge_name();
       return;
     }
 
   fatal::abort("mergerfs: unable to unhash node: {}",
                node->nodeid);
+}
+
+static
+void
+relink_name(node_t *node)
+{
+  size_t hash = name_hash(node->parent->nodeid,node->name);
+
+  node->name_next = f.name_table.array[hash];
+  f.name_table.array[hash] = node;
+}
+
+static
+void
+unhash_name(node_t *node)
+{
+  if(not (node && node->name && node->parent))
+    return;
+
+  unlink_name(node);
+  unref_node(node->parent);
+  free(node->name);
+  node->name = NULL;
+  node->parent = NULL;
+  f.name_table.use--;
+
+  if(f.name_table.use < f.name_table.size / 4)
+    remerge_name();
 }
 
 static
@@ -1264,6 +1283,50 @@ rename_node(uint64_t    olddir,
   return err;
 }
 
+/*
+  The filesystem replaced newname with a different object (a symlink)
+  and moved the source to `relpath_` instead. The kernel has already
+  moved the source's dentry, and with it this node, to newname and
+  keeps using it until it revalidates the dentry. Requests for the node
+  must reach the source, not the object now at newname: if they did,
+  the kernel would see the inode change type and fail the request with
+  EIO, and would mark the inode bad, breaking any handle still open on
+  it. So re-parent the node to `relpath_` under the root. Kernel lookups
+  never contain '/', so that name can't collide with a real entry. Any
+  node at newname is dropped so the next lookup there creates a new
+  one for the new object.
+*/
+static
+void
+relocate_node(uint64_t    olddir,
+              const char *oldname,
+              uint64_t    newdir,
+              const char *newname,
+              char       *relpath_)
+{
+  mutex_lockguard(f.lock);
+  node_t *node = lookup_node(olddir,oldname);
+  node_t *newnode = lookup_node(newdir,newname);
+  if((newnode != NULL) && (newnode != node))
+    unlink_node(newnode);
+  if(node == NULL)
+    {
+      free(relpath_);
+      return;
+    }
+
+  // Publication has committed. Adopt the name reserved by the callback:
+  // no strdup, table growth, or other fallible insertion remains here.
+  node_t *root = get_node(FUSE_ROOT_ID);
+  root->refctr++;
+  unlink_name(node);
+  unref_node(node->parent);
+  free(node->name);
+  node->name = relpath_;
+  node->parent = root;
+  relink_name(node);
+}
+
 static
 void
 set_stat(uint64_t     nodeid,
@@ -2049,11 +2112,20 @@ fuse_lib_rename(fuse_req_t            *req_,
 
   if(!err)
     {
+      char *relocated = NULL;
+
       err = f.ops.rename(&req_->ctx,
                          &oldpath[1],
-                         &newpath[1]);
-      if(!err)
-        err = rename_node(hdr_->nodeid,oldname,arg->newdir,newname);
+                         &newpath[1],
+                         &relocated);
+      if(!err && (relocated != NULL))
+        relocate_node(hdr_->nodeid,oldname,arg->newdir,newname,relocated);
+      else
+        {
+          free(relocated);
+          if(!err)
+            err = rename_node(hdr_->nodeid,oldname,arg->newdir,newname);
+        }
 
       free_path2(hdr_->nodeid,arg->newdir,wnode1,wnode2,oldpath,newpath);
     }

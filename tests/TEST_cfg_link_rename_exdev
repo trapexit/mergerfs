@@ -2,6 +2,7 @@
 
 import errno
 import os
+import re
 import sys
 import uuid
 from os.path import join
@@ -26,13 +27,53 @@ def get_errno(func):
 
 
 def require_symlink(path, expected, label):
-    # Inspect the backend: rename/link can leave a cached regular pool inode.
+    # Inspect the backend: through the pool dst can still be the cached
+    # regular inode of the source until the kernel revalidates it.
     if not os.path.islink(path):
         return f"{label}: expected backend symlink fallback"
     target = os.readlink(path)
     if target != expected:
         return f"{label}: target {target!r} != {expected!r}"
     return None
+
+
+def require_rename_relocation(link_path, pool_dst, mount, mode, src_rel, label):
+    if not os.path.islink(link_path):
+        return None, f"{label}: expected backend symlink fallback"
+
+    target = os.readlink(link_path)
+    if mode == "rel-symlink":
+        if os.path.isabs(target):
+            return None, f"{label}: relative mode returned absolute target {target!r}"
+        pool_target = os.path.normpath(join(os.path.dirname(pool_dst), target))
+    else:
+        pool_target = target
+        expected_prefix = join(mount, ".mergerfs_rename_exdev") + os.sep
+        if not pool_target.startswith(expected_prefix):
+            return None, f"{label}: absolute target {target!r} is outside staging"
+
+    mount_prefix = mount.rstrip(os.sep) + os.sep
+    if not pool_target.startswith(mount_prefix):
+        return None, f"{label}: target {pool_target!r} escapes the pool"
+    relocated = os.path.relpath(pool_target, mount)
+    native = join(".mergerfs_rename_exdev", src_rel)
+    portable_suffix = join(os.path.dirname(src_rel), ".payload", os.path.basename(src_rel))
+    portable = re.fullmatch(
+        re.escape(join(".mergerfs_rename_exdev", ""))
+        + r"\.p-[0-9a-f]{16}/" + re.escape(portable_suffix),
+        relocated,
+    )
+    if relocated != native and portable is None:
+        return None, f"{label}: invalid relocated target {relocated!r}"
+
+    expected = (
+        os.path.relpath(pool_target, os.path.dirname(pool_dst))
+        if mode == "rel-symlink"
+        else pool_target
+    )
+    if target != expected:
+        return None, f"{label}: target {target!r} != {expected!r}"
+    return relocated, None
 
 
 def require_payload(path, label):
@@ -123,11 +164,20 @@ def main():
                             err = get_errno(lambda: os.rename(src, dst))
                             if err != 0:
                                 return fail(f"rename-exdev={mode}, root={root} returned errno={err}")
-                            staged_rel = join(".mergerfs_rename_exdev", src_rel)
-                            pool_target = join(mount, staged_rel)
-                            expected = os.path.relpath(pool_target, os.path.dirname(dst)) if mode == "rel-symlink" else pool_target
                             label = f"rename-exdev={mode}, root={root}"
-                            err_msg = require_symlink(join(branches[1], dst_rel), expected, label)
+                            # The kernel still has the source's inode at dst. Using
+                            # it must not fail (it used to return EIO as the inode
+                            # appeared to change type).
+                            try:
+                                os.lstat(dst)
+                                with open(dst, "rb") as fp:
+                                    if fp.read() != b"src":
+                                        return fail(f"{label}: pool payload mismatch")
+                            except OSError as exc:
+                                return fail(f"{label}: pool access after rename failed, errno={exc.errno}")
+                            staged_rel, err_msg = require_rename_relocation(
+                                join(branches[1], dst_rel), dst, mount, mode, src_rel, label
+                            )
                             if err_msg:
                                 return fail(err_msg)
                             if os.path.lexists(join(branches[0], src_rel)):
@@ -143,11 +193,10 @@ def main():
             finally:
                 for branch in branches:
                     cleanup_dir(join(branch, rel_base))
-                    cleanup_dir(join(branch, ".mergerfs_rename_exdev", rel_base))
                     for src_rel in root_sources:
-                        for path in (join(branch, src_rel), join(branch, ".mergerfs_rename_exdev", src_rel)):
-                            if os.path.lexists(path):
-                                os.unlink(path)
+                        if os.path.lexists(join(branch, src_rel)):
+                            os.unlink(join(branch, src_rel))
+                    cleanup_dir(join(branch, ".mergerfs_rename_exdev"))
     except RuntimeError as exc:
         if str(exc) in ("mergerfs binary not found", "fusermount3/fusermount not found"):
             print(str(exc), end="")

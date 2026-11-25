@@ -47,6 +47,13 @@ below.
 The removals are subject to normal entitlement checks. If the unlink
 fails it will fail silently.
 
+A target on a branch configured read-only (`RO`) which holds no
+source file can be neither replaced nor removed, and would keep
+shadowing the renamed file there. The rename returns EXDEV before
+anything is changed, and such a target is never scheduled for
+removal. Branches which may be modified, including no-create (`NC`)
+ones, keep the removal behavior described above.
+
 The above behavior will help minimize the likelihood of EXDEV being
 returned but it will still be possible.
 
