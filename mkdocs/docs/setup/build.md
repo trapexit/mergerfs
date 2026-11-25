@@ -21,7 +21,7 @@ $ cd mergerfs
 $ sudo buildtools/install-build-pkgs
 $ . /etc/mergerfs-build-env
 $ make deb
-$ sudo dpkg -i ../mergerfs_<version>_<arch>.deb
+$ sudo dpkg -i build/pkgs/mergerfs_<version>_<arch>.deb
 ```
 
 Debian package compilation uses the available CPUs by default. To limit
