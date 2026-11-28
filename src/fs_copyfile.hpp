@@ -25,16 +25,8 @@
 
 #include <string>
 
-#define FS_COPYFILE_NONE (0)
-#define FS_COPYFILE_CLEANUP_FAILURE (1 << 0)
-
 namespace fs
 {
-  struct CopyFileFlags
-  {
-    int cleanup_failure:1;
-  };
-
   // A copy at a temporary name beside its destination. While fd is
   // open it pins the copied object, whatever its name. src_st is the
   // source as it was when copied.
@@ -66,13 +58,15 @@ namespace fs
   copyfile_publish(const StagedCopy &staged,
                    const fs::path   &dst_filepath);
 
+  // Copy to dst_filepath, replacing it. The copy is staged as above;
+  // on failure the temporary is removed when cleanup_failure is set.
   s64
-  copyfile(const int            src_fd,
-           const fs::path      &dst_filepath,
-           const CopyFileFlags &flags);
+  copyfile(const int       src_fd,
+           const fs::path &dst_filepath,
+           const bool      cleanup_failure);
 
   s64
-  copyfile(const fs::path      &src_filepath,
-           const fs::path      &dst_filepath,
-           const CopyFileFlags &flags);
+  copyfile(const fs::path &src_filepath,
+           const fs::path &dst_filepath,
+           const bool      cleanup_failure);
 }

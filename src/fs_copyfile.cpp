@@ -222,20 +222,20 @@ fs::copyfile_publish(const fs::StagedCopy &staged_,
 }
 
 s64
-fs::copyfile(const int                src_fd_,
-             const fs::path          &dst_filepath_,
-             const fs::CopyFileFlags &flags_)
+fs::copyfile(const int       src_fd_,
+             const fs::path &dst_filepath_,
+             const bool      cleanup_failure_)
 {
   s64 rv;
   fs::StagedCopy staged;
 
-  rv = fs::copyfile_stage(src_fd_,dst_filepath_,flags_.cleanup_failure,&staged);
+  rv = fs::copyfile_stage(src_fd_,dst_filepath_,cleanup_failure_,&staged);
   if(rv < 0)
     return rv;
   DEFER { fs::close(staged.fd); };
 
   rv = fs::rename(staged.path.c_str(),dst_filepath_.c_str());
-  if((rv < 0) && (flags_.cleanup_failure))
+  if((rv < 0) && cleanup_failure_)
     fs::unlink(staged.path);
 
   return rv;
@@ -247,9 +247,9 @@ fs::copyfile(const int                src_fd_,
 #endif
 
 s64
-fs::copyfile(const fs::path          &src_filepath_,
-             const fs::path          &dst_filepath_,
-             const fs::CopyFileFlags &flags_)
+fs::copyfile(const fs::path &src_filepath_,
+             const fs::path &dst_filepath_,
+             const bool      cleanup_failure_)
 {
   int src_fd;
 
@@ -258,5 +258,5 @@ fs::copyfile(const fs::path          &src_filepath_,
     return src_fd;
   DEFER { fs::close(src_fd); };
 
-  return fs::copyfile(src_fd,dst_filepath_,flags_);
+  return fs::copyfile(src_fd,dst_filepath_,cleanup_failure_);
 }

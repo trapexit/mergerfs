@@ -72,7 +72,5 @@ fs::cow::is_eligible(const fs::path &fullpath_,
 int
 fs::cow::break_link(const fs::path &src_filepath_)
 {
-  return fs::copyfile(src_filepath_,
-                      src_filepath_,
-                      { .cleanup_failure = true });
+  return fs::copyfile(src_filepath_,src_filepath_,true);
 }

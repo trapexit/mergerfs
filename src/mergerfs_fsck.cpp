@@ -252,7 +252,7 @@ _copy_files(const std::string &src_,
       if(fs::is_same_file(src_,dst.path) == 1)
         continue;
 
-      rv = fs::copyfile(src_,dst.path,{.cleanup_failure=false});
+      rv = fs::copyfile(src_,dst.path,false);
       if(rv < 0)
         fmt::print(stderr,
                    "ERROR: failed copying to {} - {}",

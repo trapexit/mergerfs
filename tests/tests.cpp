@@ -3946,7 +3946,7 @@ test_fs_copyfile_basic()
   rv = ::pwrite(src_fd,"Z",1,((16 * 1024 * 1024) - 1));
   TEST_CHECK(rv == 1);
 
-  rv = fs::copyfile(src_fd,dst_path,{.cleanup_failure = true});
+  rv = fs::copyfile(src_fd,dst_path,true);
   TEST_CHECK(rv == 0);
 
   rv = ::fstat(src_fd,&st);
@@ -4022,7 +4022,7 @@ test_fs_copyfile_source_changes_cleanup_tmpfiles()
       }
   });
 
-  rv = fs::copyfile(src_fd,dst_path,{.cleanup_failure = true});
+  rv = fs::copyfile(src_fd,dst_path,true);
   stop_mutator.store(true);
   mutator.join();
 
