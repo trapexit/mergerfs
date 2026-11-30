@@ -199,13 +199,12 @@ for example, `path-hash` stabilizes identity by path for NFS, but
 prevents applications from recognizing hard links by inode equality.
 The hard links themselves still work.
 
-On SELinux systems, per-file relabeling is unavailable through the
-FUSE mount, so container bind-mount options `:z` and `:Z` do not
-perform their usual relabeling. This does not mean containers cannot
-use the pool: an appropriate SELinux policy or a mount-wide context
-can allow access. A mount-wide context is not a substitute for
-distinct per-file labels if the application requires them. See [Does
-mergerfs work with SELinux
+Container bind-mount options `:z` and `:Z` cannot perform their usual
+per-file relabeling on the pool. Omit them on mergerfs bind mounts and
+allow container access with an appropriate SELinux policy or a
+mount-wide context instead; a mount-wide context is not a substitute
+for distinct per-file labels if the application requires them. See
+[Does mergerfs work with SELinux
 relabeling?](compatibility_and_integration.md#does-mergerfs-work-with-selinux-relabeling).
 
 See [Technical Behavior and
