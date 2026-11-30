@@ -89,10 +89,17 @@ semantics.
 ### Migrating from mergerfs to Unraid
 
 mergerfs places no special metadata on its branches, so their
-underlying filesystems remain unchanged. Direct reuse as Unraid array
-data disks requires local disks with a supported filesystem **and a
-partition layout accepted by the installed Unraid version**. A
-supported filesystem type alone is not sufficient.
+underlying filesystems remain unchanged. The opt-in `link-exdev` and
+`rename-exdev` fallbacks are the exception: they create
+`.mergerfs_symlink_exdev/` and `.mergerfs_rename_exdev/` trees at
+branch roots and files renamed by `rename-exdev` live inside
+`.mergerfs_rename_exdev/`. Inventory those trees before retiring the
+pool.
+
+Direct reuse as Unraid array data disks requires local disks with a
+supported filesystem **and a partition layout accepted by the
+installed Unraid version**. A supported filesystem type alone is not
+sufficient.
 
 In particular, mergerfs can use a filesystem formatted directly on a
 whole device, such as `/dev/sda`, without a partition table. Unraid

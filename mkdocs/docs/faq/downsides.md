@@ -214,4 +214,7 @@ and Bugs](../known_issues_bugs.md).
 These tradeoffs do not require migrating data into a special format.
 The underlying filesystems remain usable without mergerfs, and
 mergerfs can be [removed without changing their
-data](usage_and_functionality.md#can-mergerfs-be-removed-without-affecting-the-data).
+data](usage_and_functionality.md#can-mergerfs-be-removed-without-affecting-the-data),
+except that the opt-in `link-exdev` / `rename-exdev` fallbacks leave
+`.mergerfs_symlink_exdev/` and `.mergerfs_rename_exdev/` trees at
+branch roots which should be inventoried before removal.
