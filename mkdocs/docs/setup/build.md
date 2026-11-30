@@ -19,6 +19,7 @@ $ wget https://github.com/trapexit/mergerfs/releases/download/<ver>/mergerfs-<ve
 ```
 $ cd mergerfs
 $ sudo buildtools/install-build-pkgs
+$ . /etc/mergerfs-build-env
 $ make deb
 $ sudo dpkg -i ../mergerfs_<version>_<arch>.deb
 ```

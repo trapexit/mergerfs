@@ -1,8 +1,11 @@
 #!/bin/sh
 set -e
 
-if [ -e /tmp/build-env ]; then
-    . /tmp/build-env
+# Written by install-build-pkgs. Never source a file from /tmp: any
+# local user can create it.
+BUILD_ENV=/etc/mergerfs-build-env
+if [ -e "$BUILD_ENV" ]; then
+    . "$BUILD_ENV"
 fi
 
 rpmbuild_flags()

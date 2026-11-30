@@ -2,14 +2,29 @@
 
 set -e
 
-BUILD_ENV=/tmp/build-env
+# Compiler selection for later build steps (sourced by build-mergerfs,
+# possibly in a separate container RUN step). This script runs as root
+# so the file must not live in a world-writable directory like /tmp
+# where another user could pre-create or replace it.
+BUILD_ENV=/etc/mergerfs-build-env
+
+# The env file is sourced later as a normal user, so publish it via a
+# rename from a temp file in /etc with fixed 0644 permissions instead
+# of trusting the root umask or letting it be read half-written.
+write_build_env()
+{
+    tmp="$(mktemp "${BUILD_ENV}.XXXXXX")"
+    cat > "$tmp"
+    chmod 0644 "$tmp"
+    mv "$tmp" "$BUILD_ENV"
+}
 
 write_gcc_env()
 {
     {
         printf 'export CC=%s\n' "$1"
         printf 'export CXX=%s\n' "$2"
-    } > "$BUILD_ENV"
+    } | write_build_env
 }
 
 write_toolset_env()
@@ -18,7 +33,7 @@ write_toolset_env()
         printf '. %s\n' "$1"
         printf 'export CC=gcc\n'
         printf 'export CXX=g++\n'
-    } > "$BUILD_ENV"
+    } | write_build_env
 }
 
 latest_apt_gxx()
@@ -39,7 +54,7 @@ latest_dnf_toolset()
 
 latest_yum_toolset()
 {
-    yum -q list available 'devtoolset-*-gcc-c++' 2>/dev/null \
+    yum -q list 'devtoolset-*-gcc-c++' 2>/dev/null \
         | sed -n 's/^devtoolset-\([0-9][0-9]*\)-gcc-c++\..*/\1/p' \
         | sort -V \
         | tail -n 1
@@ -54,8 +69,9 @@ version_gt()
 check_cxx20()
 {
     cxx="${CXX:-g++}"
-    test_src=/tmp/mergerfs-cxx20-check.cpp
-    test_bin=/tmp/mergerfs-cxx20-check
+    test_dir="$(mktemp -d)"
+    test_src="$test_dir/check.cpp"
+    test_bin="$test_dir/check"
 
     cat > "$test_src" <<'EOF'
 template <typename T>
@@ -70,14 +86,15 @@ int main()
 EOF
 
     if ! "$cxx" -std=c++20 "$test_src" -o "$test_bin" >/dev/null 2>&1; then
+        rm -rf "$test_dir"
         echo "error: $cxx does not support C++20" >&2
         exit 1
     fi
 
-    rm -f "$test_src" "$test_bin"
+    rm -rf "$test_dir"
 }
 
-: > "$BUILD_ENV"
+printf '' | write_build_env
 
 if [ -e /usr/bin/apt-get ]; then
     export DEBIAN_FRONTEND=noninteractive
