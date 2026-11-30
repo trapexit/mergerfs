@@ -49,9 +49,12 @@ DEBUG_OPT_FLAGS += \
     -O0 \
     -g3 \
     -fno-omit-frame-pointer \
-    $(SANITIZE)
+    $(SANITIZE) \
+    -DDEBUG
 
-ifdef RELEASE
+ifeq ($(NDEBUG),1)
+OPT_FLAGS := -O3 -DNDEBUG $(COMMON_OPT_FLAGS)
+else ifdef RELEASE
 OPT_FLAGS := -O3 $(COMMON_OPT_FLAGS)
 else
 OPT_FLAGS ?= $(DEBUG_OPT_FLAGS) $(COMMON_OPT_FLAGS)

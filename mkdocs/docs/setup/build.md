@@ -84,9 +84,22 @@ $ gmake install # as root
 
 ```
 $ make help
-usage: make
-
-make USE_XATTR=0      - build program without xattrs functionality
-make STATIC=1         - build static binary
-make LTO=1            - build with link time optimization
+usage: make ARG
+USE_XATTR=0     - build program without xattrs functionality
+STATIC=1        - build static binary
+LTO=1           - build with link time optimization
+SANITIZE=1      - build with sanitizers (address,undefined,leak)
+SANITIZE=list   - build with custom sanitizers (comma separated)
+CLEANUP=1       - cleanup images between release build process
+PKGDIR=/dir/    - location for release build pkgs
+GITREF=gitref   - gitref to use for release builds
 ```
+
+A plain `make` builds the debug profile (`-O0 -g3`, assertions
+enabled). `make release` builds the binaries and `preload.so` with
+`-O3` and assertions disabled. It rebuilds the objects, binaries and
+vendored libfuse so debug objects cannot end up in the release build.
+It leaves packages and reports in `build/pkgs/` (or your `PKGDIR`)
+alone. `make clean` still removes the entire `build/` directory.
+`make NDEBUG=1` selects the same release flags without cleaning; the
+static package builds use it together with `LTO=1 STATIC=1`.

@@ -68,9 +68,12 @@ DEBUG_OPT_FLAGS += \
     -O0 \
     -g3 \
     -fno-omit-frame-pointer \
-    $(SANITIZE)
+    $(SANITIZE) \
+    -DDEBUG
 
-ifdef RELEASE
+ifeq ($(NDEBUG),1)
+OPT_FLAGS := -O3 -DNDEBUG $(COMMON_OPT_FLAGS)
+else ifdef RELEASE
 OPT_FLAGS := -O3 $(COMMON_OPT_FLAGS)
 else
 OPT_FLAGS ?= $(DEBUG_OPT_FLAGS) $(COMMON_OPT_FLAGS)
@@ -126,6 +129,9 @@ override CXXFLAGS += \
 	-std=c++20 \
 	-MMD \
 	-MP
+# preload.so must not inherit the global CPPFLAGS: _FILE_OFFSET_BITS=64
+# would hide its unsuffixed open/openat/fopen/creat interposers.
+PRELOAD_CPPFLAGS ?=
 override INC_FLAGS := \
 	-Isrc \
 	-Ivendored \
@@ -175,7 +181,7 @@ all: libfuse $(BUILDDIR)/mergerfs $(BUILDDIR)/fsck.mergerfs $(BUILDDIR)/mergerfs
 
 .PHONY: help
 help:
-	@echo "usage: make ARG\n"
+	@echo "usage: make ARG"
 	@echo "USE_XATTR=0     - build program without xattrs functionality"
 	@echo "STATIC=1        - build static binary"
 	@echo "LTO=1           - build with link time optimization"
@@ -233,7 +239,7 @@ $(BUILDDIR)/.test_objs/%.cpp.o: tests/%.cpp | $(BUILDDIR)/stamp
 	$(CXX) $(CXXFLAGS) $(TESTS_FLAGS) $(INC_FLAGS) $(MFS_FLAGS) $(CPPFLAGS) -c $< -o $@
 
 $(BUILDDIR)/preload.so: $(BUILDDIR)/stamp tools/preload.c
-	$(CC) -shared -fPIC $(CFLAGS) -o $@ tools/preload.c
+	$(CC) -shared -fPIC $(PRELOAD_CPPFLAGS) $(CFLAGS) -o $@ tools/preload.c
 
 preload: $(BUILDDIR)/preload.so
 
@@ -369,9 +375,15 @@ endef
 
 .PHONY: release release-all
 .PHONY: release-amd64 release-arm64 release-armhf release-riscv64
-.PHONY: release-sample release-static release-tarball release-installer
+.PHONY: release-sample release-static release-tarball
+# Invalidate profile-dependent products, not packages in build/pkgs.
 release:
-	$(MAKE) RELEASE=1 CPPFLAGS="$(CPPFLAGS) -DNDEBUG" all
+	$(RM) -rf $(BUILDDIR)/.objs $(BUILDDIR)/.test_objs $(BUILDDIR)/stamp
+	$(RM) -f $(BUILDDIR)/mergerfs $(BUILDDIR)/fsck.mergerfs \
+		$(BUILDDIR)/mergerfs.collect-info $(BUILDDIR)/tests \
+		$(BUILDDIR)/preload.so
+	$(MAKE) -C vendored/libfuse clean
+	$(MAKE) RELEASE=1 PRELOAD_CPPFLAGS=-DNDEBUG CPPFLAGS="$(CPPFLAGS) -DNDEBUG" all preload
 release-all:
 	$(call build_release,"all")
 release-sample:
@@ -389,8 +401,6 @@ release-static:
 	$(call build_release,"static")
 release-tarball:
 	$(call build_release,"tarball")
-release-installer:
-	$(call build_release,"installer")
 
 container:
 	$(eval GITREF ?= $(shell git describe --exact-match --tags HEAD 2>/dev/null || git symbolic-ref --short HEAD 2>/dev/null || git rev-parse --short HEAD))

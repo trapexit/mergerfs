@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+
+"""make release preserves packages and rebuilds the release profile.
+
+Copies the repository Makefile over a minimal scratch fixture tree
+(one tiny source, a stub vendored libfuse following the repo's
+BUILDDIR conventions) and drives the real plain and release targets.
+The fixture binary prints "debug" or "release" chosen by #ifdef
+NDEBUG, so the profile flip is observed from the built executable;
+packages staged like an earlier build leaves them (default build/pkgs,
+a custom PKGDIR under build, one outside build) must survive
+byte-for-byte.
+"""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+SENTINELS = (
+    "build/pkgs/mergerfs_1.0.0_amd64.deb",
+    "build/pkgs/build-report.txt",
+    "build/pkgs-custom/mergerfs_1.0.0_amd64.deb",
+    "pkgdir-elsewhere/mergerfs_1.0.0_amd64.deb",
+)
+
+FIXTURE_CPP = (
+    "#include <cstdio>\n"
+    "int\n"
+    "main()\n"
+    "{\n"
+    "#ifdef NDEBUG\n"
+    "  std::puts(\"release\");\n"
+    "#else\n"
+    "  std::puts(\"debug\");\n"
+    "#endif\n"
+    "  return 0;\n"
+    "}\n"
+)
+
+LIBFUSE_MAKEFILE = (
+    "BUILDDIR := build\n"
+    "ARCHIVE := $(BUILDDIR)/libfuse.a\n"
+    ".PHONY: all clean\n"
+    "all: $(ARCHIVE)\n"
+    "$(ARCHIVE):\n"
+    "\tmkdir -p $(BUILDDIR)\n"
+    "\tar rcs $@\n"
+    "clean:\n"
+    "\trm -rf $(BUILDDIR)\n"
+)
+
+
+class ReleasePkgPreservationTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp(prefix="mergerfs-release-pkg-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        self.fixture = Path(tmp) / "tree"
+        (self.fixture / "src").mkdir(parents=True)
+        (self.fixture / "vendored" / "libfuse").mkdir(parents=True)
+        (self.fixture / "tools").mkdir()
+        shutil.copy(ROOT / "Makefile", self.fixture / "Makefile")
+        self.write("src/version.hpp",
+                   '#define MERGERFS_VERSION "0.0.0-fixture"\n')
+        self.write("src/fixture.cpp", FIXTURE_CPP)
+        self.write("tools/preload.c",
+                   "void mergerfs_fixture_preload(void)\n{\n}\n")
+        self.write("vendored/libfuse/Makefile", LIBFUSE_MAKEFILE)
+        for rel in SENTINELS:
+            path = self.fixture / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((rel + "\n").encode("ascii") * 8)
+        self.run_make()
+
+    def write(self, relpath, content):
+        path = self.fixture / relpath
+        path.write_text(content, encoding="ascii")
+        return path
+
+    def run_make(self, *args):
+        env = os.environ.copy()
+        for key in ("MAKEFLAGS", "MFLAGS", "CC", "CXX", "CFLAGS",
+                    "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "NDEBUG",
+                    "RELEASE", "LTO", "STATIC", "SANITIZE", "PKGDIR"):
+            env.pop(key, None)
+        make = shutil.which("gmake") or "make"
+        proc = subprocess.run([make, "-C", str(self.fixture)] + list(args),
+                              env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, timeout=50)
+        self.assertEqual(proc.returncode, 0,
+                         msg="make {} failed:\n{}".format(
+                             " ".join(args) or "(default)", proc.stdout))
+
+    def run_binary(self, relpath):
+        proc = subprocess.run([str(self.fixture / relpath)],
+                              stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT,
+                              text=True, timeout=10)
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout)
+        return proc.stdout.strip()
+
+    def test_release_preserves_packages_and_flips_profile(self):
+        self.assertEqual(self.run_binary("build/mergerfs"), "debug")
+        sentinels = {rel: (self.fixture / rel).read_bytes()
+                     for rel in SENTINELS}
+
+        self.run_make("release")
+
+        for rel in SENTINELS:
+            self.assertEqual((self.fixture / rel).read_bytes(),
+                             sentinels[rel],
+                             msg="make release changed {}".format(rel))
+        self.assertEqual(self.run_binary("build/mergerfs"), "release",
+                         msg="make release did not rebuild with NDEBUG")
+        self.assertTrue((self.fixture / "build/preload.so").exists(),
+                        "make release did not build preload.so")
+
+
+if __name__ == "__main__":
+    unittest.main()
