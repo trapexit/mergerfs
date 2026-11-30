@@ -3,6 +3,7 @@
 import ctypes
 import errno
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -46,16 +47,46 @@ def mount_mergerfs(branches, mountpoint, options=None):
     subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
+class UnmountError(Exception):
+    """Teardown failure, not a RuntimeError that callers treat as a skip."""
+
+
+def is_mount_point(path):
+    # Resolve symlinked parents, but never stat a dead FUSE mount on Linux.
+    parent, leaf = os.path.split(os.path.abspath(path))
+    path = os.path.join(os.path.realpath(parent), leaf)
+    if sys.platform.startswith("linux"):
+        encoded = os.fsencode(path)
+        # mountinfo escapes whitespace and backslashes as octal; compare
+        # the escaped path directly. Read errors must not authorize rmtree.
+        encoded = re.sub(rb"[\t\n \\]", lambda m: b"\\%03o" % m[0][0], encoded)
+        with open("/proc/self/mountinfo", "rb") as table:
+            return any(line.split()[4] == encoded for line in table)
+    try:
+        child = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return child.st_dev != os.stat(parent).st_dev
+
+
 def unmount_mergerfs(mountpoint):
+    """Return only after the mount is detached or was confirmed absent."""
+    if not is_mount_point(mountpoint):
+        return
     um = find_fusermount()
     if um is None:
         raise RuntimeError("fusermount3/fusermount not found")
     for attempt in range(3):
-        u = subprocess.run([um, "-u", mountpoint], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if u.returncode == 0:
+        result = subprocess.run([um, "-u", mountpoint], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if not is_mount_point(mountpoint):
             return
         time.sleep(1)
-    subprocess.run([um, "-z", mountpoint], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    result = subprocess.run([um, "-uz", mountpoint], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if not is_mount_point(mountpoint):
+        return
+    stderr = result.stderr.decode("utf-8", errors="replace").strip()
+    raise UnmountError(f"failed to unmount {mountpoint} "
+                       f"(fusermount exit {result.returncode}): {stderr}")
 
 
 @contextmanager
@@ -70,6 +101,7 @@ def mergerfs_mount(num_branches=2, options=None):
     tmp_parent = os.path.join(tests_dir, ".test_tmp")
     os.makedirs(tmp_parent, exist_ok=True)
     tmpdir = tempfile.mkdtemp(prefix="mergerfs_test_", dir=tmp_parent)
+    mountpoint = None
     try:
         branches = [os.path.join(tmpdir, f"branch{i}") for i in range(num_branches)]
         for b in branches:
@@ -79,11 +111,19 @@ def mergerfs_mount(num_branches=2, options=None):
         mount_mergerfs(branches, mountpoint, options)
         yield mountpoint, branches
     finally:
+        # Never rmtree through an attached or uninspectable mount, even
+        # if the mount command raised after attaching. Preserve the body
+        # exception when cleanup also fails.
+        body_failed = sys.exc_info()[0] is not None
         try:
-            unmount_mergerfs(mountpoint)
-        except Exception:
-            pass
-        shutil.rmtree(tmpdir, ignore_errors=True)
+            if mountpoint is not None:
+                unmount_mergerfs(mountpoint)
+        except Exception as exc:
+            print(f"fixture preserved at {tmpdir}: {exc}", file=sys.stderr)
+            if not body_failed:
+                raise
+        else:
+            shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 def temp_dir(root):
