@@ -121,11 +121,11 @@ user.mergerfs.moveonenospc="false"
 ...
 
 [trapexit:/mnt/mergerfs] $ getfattr -n user.mergerfs.category.create .mergerfs
-user.mergerfs.category.search="mfs"
+user.mergerfs.category.create="pfrd"
 
-[trapexit:/mnt/mergerfs] $ setfattr -n user.mergerfs.category.create -v pfrd .mergerfs
+[trapexit:/mnt/mergerfs] $ setfattr -n user.mergerfs.category.create -v epmfs .mergerfs
 [trapexit:/mnt/mergerfs] $ getfattr -n user.mergerfs.category.create .mergerfs
-user.mergerfs.category.search="prfd"
+user.mergerfs.category.create="epmfs"
 
 [trapexit:/mnt/mergerfs] $ setfattr -n user.mergerfs.branches -v '+</mnt/hdd/disk2=RO' .mergerfs
 [trapexit:/mnt/mergerfs] $ getfattr -n user.mergerfs.branches .mergerfs

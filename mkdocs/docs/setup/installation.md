@@ -115,8 +115,8 @@ provided.
 Get the tarball from the [releases page](https://github.com/trapexit/mergerfs/releases).
 
 ```
-wget https://github.com/trapexit/mergerfs/releases/download/<ver>/mergerfs-static-linux_<arch>.tar.gz
-sudo tar xvf mergerfs-static-linux_<arch>.tar.gz -C /
+wget https://github.com/trapexit/mergerfs/releases/download/<ver>/mergerfs-<ver>-static-linux_<arch>.tar.gz
+sudo tar xvf mergerfs-<ver>-static-linux_<arch>.tar.gz -C /
 ```
 
 ## Podman, Docker, OCI Containers

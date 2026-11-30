@@ -38,12 +38,12 @@ $ su -
 # cd mergerfs
 # buildtools/install-build-pkgs
 # make rpm
-# rpm -i rpmbuild/RPMS/<arch>/mergerfs-<version>.<arch>.rpm
+# rpm -i rpmbuild/RPMS/<arch>/mergerfs-<version>-1.<dist>.<arch>.rpm
 ```
 
-Fedora 45 rejects unsigned RPMs by default. When installing a locally
-built RPM that you trust, pass `--nosignature` to `rpm` to allow that
-unsigned package.
+Distributions that enforce RPM signature checking reject the unsigned
+local build. When installing a locally built RPM that you built and
+trust, pass `--nosignature` to `rpm`.
 
 Rocky Linux container builds activate newer GCC Toolsets when available.
 Both the Rocky 10 `/usr/lib/gcc-toolset/<version>-env.source` activation
