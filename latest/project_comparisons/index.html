@@ -1782,34 +1782,6 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Unraid vs. mergerfs + NonRAID vs. mergerfs + SnapRAID">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#recovering-an-accidentally-deleted-or-overwritten-file" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Recovering an accidentally deleted or overwritten file
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#detecting-and-repairing-silent-corruption" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Detecting and repairing silent corruption
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
 </li>
         
       </ul>
@@ -2707,34 +2679,6 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Unraid vs. mergerfs + NonRAID vs. mergerfs + SnapRAID">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#recovering-an-accidentally-deleted-or-overwritten-file" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Recovering an accidentally deleted or overwritten file
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#detecting-and-repairing-silent-corruption" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Detecting and repairing silent corruption
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
 </li>
         
       </ul>
@@ -3255,13 +3199,13 @@ the array's parity protection.</p>
 <td>Accidental deletion or overwrite</td>
 <td>Live parity follows the change. Restoring the old file requires a separate snapshot or backup.</td>
 <td>NonRAID parity follows the change too. mergerfs does not keep previous versions.</td>
-<td>The last synced version may be recoverable until the next sync.</td>
+<td>Until the next sync, SnapRAID can <a href="https://www.snapraid.it/manual#sec4-3">restore the last synced version</a> if enough data and parity remain.</td>
 </tr>
 <tr>
 <td>Silent corruption</td>
-<td>An array check detects a parity mismatch. A correcting check rewrites parity, not the damaged file.</td>
-<td>Same as Unraid; file data checksums depend on the underlying filesystem or another tool.</td>
-<td>Scrubs check data against saved checksums and verify parity. SnapRAID can repair damaged data or parity blocks.</td>
+<td>A <a href="https://docs.unraid.net/unraid-os/using-unraid-to/manage-storage/array/array-health-and-maintenance/#parity-checks">parity check</a> detects a mismatch. A correcting check rewrites parity, not the damaged file.</td>
+<td><a href="https://github.com/qvr/nonraid#startstop-a-parity-check">NonRAID parity checks</a> work the same way. File data checksums depend on the filesystem or another tool.</td>
+<td><a href="https://www.snapraid.it/manual#sec4-1">Scrubbing</a> checks data against saved checksums and verifies parity. SnapRAID can repair damaged data or parity blocks if enough good blocks remain.</td>
 </tr>
 <tr>
 <td>Adding a populated disk</td>
@@ -3271,20 +3215,6 @@ the array's parity protection.</p>
 </tr>
 </tbody>
 </table>
-<h4 id="recovering-an-accidentally-deleted-or-overwritten-file">Recovering an accidentally deleted or overwritten file</h4>
-<p>Unraid and NonRAID protect new writes immediately, including mistaken
-ones. SnapRAID can instead <a href="https://www.snapraid.it/manual#sec4-3">restore a deleted or overwritten file</a>
-as it was at the last sync, if enough data and parity remain. It does
-not keep older versions or protect edits made between syncs. None of
-these setups replaces an independent backup.</p>
-<h4 id="detecting-and-repairing-silent-corruption">Detecting and repairing silent corruption</h4>
-<p><a href="https://docs.unraid.net/unraid-os/using-unraid-to/manage-storage/array/array-health-and-maintenance/#parity-checks">Unraid</a>
-and <a href="https://github.com/qvr/nonraid#startstop-a-parity-check">NonRAID</a>
-check whether parity agrees with the data on disk, not whether a file
-still contains the right bytes. File checksums come from the filesystem
-or another tool. <a href="https://www.snapraid.it/manual#sec4-1">SnapRAID scrubbing</a>
-checks data against the last synced checksums, so SnapRAID can identify
-the damaged blocks and use parity to repair them when enough data survives.</p>
 <h2 id="nonraid">NonRAID</h2>
 <ul>
 <li><a href="https://github.com/qvr/nonraid">https://github.com/qvr/nonraid</a></li>
