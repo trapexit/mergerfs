@@ -2489,6 +2489,12 @@ worked on in relation to the function being performed. Once the branch
 is chosen other parts of the system does what is necessary to
 accomplish the function. Such as the cloning of directories between
 branches.</p>
+<p>When a directory path is cloned onto another branch, mergerfs attempts
+to preserve its ownership, permissions (including setgid), timestamps,
+and extended attributes. Permissions are restored after ownership so
+new files in a setgid directory inherit its group on the new branch.
+Directories which already exist on the destination branch are left
+unchanged.</p>
 <p>When using policies which are based on a branch's available space the
 branch base path provided is used. Not the full path to the file or
 directory in question. Meaning that mounts within the branch will not
@@ -2583,19 +2589,19 @@ but it makes things a bit more uniform.</p>
 </tr>
 <tr>
 <td>msppfrd (most shared path, percentage free random distribution)</td>
-<td>Like <strong>eppfrd</strong> but if it fails to find a branch it will try again with the parent directory. Continues this pattern till finding one.</td>
+<td>Like <strong>eppfrd</strong> but if it fails to find a branch it will try again with the parent directory. Continues through the branch root, returning an error if no branch qualifies.</td>
 </tr>
 <tr>
 <td>mspmfs (most shared path, most free space)</td>
-<td>Like <strong>epmfs</strong> but if it fails to find a branch it will try again with the parent directory. Continues this pattern till finding one.</td>
+<td>Like <strong>epmfs</strong> but if it fails to find a branch it will try again with the parent directory. Continues through the branch root, returning an error if no branch qualifies.</td>
 </tr>
 <tr>
 <td>msplfs (most shared path, least free space)</td>
-<td>Like <strong>eplfs</strong> but if it fails to find a branch it will try again with the parent directory. Continues this pattern till finding one.</td>
+<td>Like <strong>eplfs</strong> but if it fails to find a branch it will try again with the parent directory. Continues through the branch root, returning an error if no branch qualifies.</td>
 </tr>
 <tr>
 <td>msplus (most shared path, least used space)</td>
-<td>Like <strong>eplus</strong> but if it fails to find a branch it will try again with the parent directory. Continues this pattern till finding one.</td>
+<td>Like <strong>eplus</strong> but if it fails to find a branch it will try again with the parent directory. Continues through the branch root, returning an error if no branch qualifies.</td>
 </tr>
 <tr>
 <td>eppfrd (existing path, percentage free random distribution)</td>

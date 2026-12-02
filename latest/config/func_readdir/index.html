@@ -2392,7 +2392,11 @@ situations.</p>
   used instead of
   <a href="https://man7.org/linux/man-pages/man2/readdir.2.html">readdir</a> in
   order to leverage larger buffers for better performance on larger
-  directory reads as well as have more control in concurrent policies.</li>
+  directory reads as well as have more control in concurrent policies.
+  Individual branch <code>getdents64</code> requests are capped at 128 KiB to work
+  around problems with larger requests on virtiofs. This applies to
+  <code>seq</code>, <code>cosr</code>, and <code>cor</code>; it does not limit the total directory listing
+  or change <a href="../fuse-msg-size/">fuse-msg-size</a>.</li>
 <li><a href="https://man7.org/linux/man-pages/man2/readdir.2.html">readdir</a> is
   used on FreeBSD.</li>
 </ul>

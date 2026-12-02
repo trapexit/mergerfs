@@ -2350,7 +2350,8 @@ will:</p>
 <li>Run the policy defined by <code>moveonenospc</code> to find a target branch.</li>
 <li><a href="../../faq/technical_behavior_and_limitations/#how-does-mergerfs-handle-moving-and-copying-of-files">"Move"</a>
    the file from the source branch to the target branch.</li>
-<li>Retry the <code>write</code> and continue on as normal.</li>
+<li>Retry only the unwritten portion of the request, so a partially
+   completed append is not duplicated.</li>
 </ol>
 <p>If at any point something fails the progress so far will be cleaned up
 as appropriate and the original error returned.</p>

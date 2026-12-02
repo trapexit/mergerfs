@@ -1770,6 +1770,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Unraid">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#unraid-vs-mergerfs-nonraid-vs-mergerfs-snapraid" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unraid vs. mergerfs + NonRAID vs. mergerfs + SnapRAID
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2650,6 +2667,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Unraid">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#unraid-vs-mergerfs-nonraid-vs-mergerfs-snapraid" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unraid vs. mergerfs + NonRAID vs. mergerfs + SnapRAID
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3111,11 +3145,6 @@ bundles pooling and parity in one product, while mergerfs is a
 standalone Linux pooling filesystem without built-in redundancy. For
 some users mergerfs' Linux distro-agnostic and fully open-source
 approach is also preferable.</p>
-<p>For semi-static data, mergerfs + <a href="https://www.snapraid.it">SnapRAID</a>
-provides a similar, but not real-time, solution.
-<a href="https://github.com/qvr/nonraid">NonRAID</a> (see <a href="#nonraid">below</a>) is a
-fork of Unraid's parity calculation solution and can also be used with
-mergerfs.</p>
 <p>Moving between the two is not symmetric because mergerfs membership is
 a configuration change while Unraid array membership is part of the
 array state. See <a href="../migration/">Migration</a> for details.</p>
@@ -3127,6 +3156,60 @@ array state. See <a href="../migration/">Migration</a> for details.</p>
   layouts, and users who prefer a Linux distro-agnostic, fully open-source
   component approach.</li>
 </ul>
+<h3 id="unraid-vs-mergerfs-nonraid-vs-mergerfs-snapraid">Unraid vs. mergerfs + NonRAID vs. mergerfs + SnapRAID</h3>
+<p>All three can use mixed-size disks and keep each file on one data disk
+rather than striping it across disks. The Unraid comparison below is for
+its parity-protected main array; a separate cache pool does not inherit
+the array's parity protection.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Unraid</th>
+<th>mergerfs + <a href="#nonraid">NonRAID</a></th>
+<th>mergerfs + <a href="https://www.snapraid.it/manual">SnapRAID</a></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Management</td>
+<td>Commercial NAS OS with a web UI for storage, network shares, containers, and VMs.</td>
+<td>On a supported Linux kernel, manage the <a href="https://github.com/qvr/nonraid">NonRAID driver and array</a> separately from the mergerfs mount.</td>
+<td>Run mergerfs and SnapRAID on your existing system. Schedule parity syncs and integrity checks yourself.</td>
+</tr>
+<tr>
+<td>File placement</td>
+<td><a href="https://docs.unraid.net/unraid-os/using-unraid-to/manage-storage/shares/#user-shares">User Shares</a> combine like-named top-level directories. Allocation method and split level select a disk for new files.</td>
+<td>Mount the filesystems on NonRAID's virtual data devices. A mergerfs <a href="../config/functions_categories_policies/">create policy</a> chooses where new files go.</td>
+<td>The same mergerfs policies choose placement. SnapRAID protects files on the configured data disks, not the merged mount.</td>
+</tr>
+<tr>
+<td>When parity changes</td>
+<td>Each array write updates block-level parity on one or two parity disks.</td>
+<td>Same as Unraid: writes through the virtual data devices update parity immediately.</td>
+<td>Ordinary writes do not update parity. <code>snapraid sync</code> updates parity files on demand or on a schedule, with up to six parity levels.</td>
+</tr>
+<tr>
+<td>If a data disk fails</td>
+<td>The array can <a href="https://docs.unraid.net/unraid-os/using-unraid-to/manage-storage/array/replacing-disks-in-array/#what-is-emulation">emulate the missing disk</a> until a replacement is rebuilt, within the configured parity limit.</td>
+<td>The driver can likewise emulate a missing disk and rebuild its replacement.</td>
+<td>Surviving disks remain readable. <code>snapraid fix</code> restores recoverable files from the last sync; it does not serve the missing disk live.</td>
+</tr>
+<tr>
+<td>Adding a populated disk</td>
+<td>Adding a disk while preserving existing parity normally requires clearing it first.</td>
+<td>Adding a mergerfs branch does not add it to NonRAID. Adding a disk to the protected array normally requires clearing it too.</td>
+<td>An existing filesystem can join the pool without reformatting. Configure it in SnapRAID and sync to protect its files.</td>
+</tr>
+</tbody>
+</table>
+<p>For frequently changing files, live parity protects the latest writes
+against disk failure, but it also reflects accidental deletions. For a
+mostly static media library, SnapRAID keeps parity work off the write
+path and uses stored checksums to detect silent corruption during a
+scrub. It may also recover a synced file deleted since the last sync;
+new or changed data on a failed disk is not protected until synced.
+None of the three replaces an independent backup.</p>
 <h2 id="nonraid">NonRAID</h2>
 <ul>
 <li><a href="https://github.com/qvr/nonraid">https://github.com/qvr/nonraid</a></li>

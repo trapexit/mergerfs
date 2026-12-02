@@ -2275,6 +2275,15 @@ the newpath. The target value is determined by the value of
   mount point.</li>
 <li>Defaults to <code>passthrough</code>.</li>
 </ul>
+<p>Replacement symlinks retain the source inode's UID and GID, read without
+following a source symlink. Relative and pool targets use the first
+<code>getattr</code>-policy source branch; absolute branch targets use the source
+selected by the <code>open</code> policy. Creation uses daemon credentials, then
+sets the source ownership, rather than using the link request's UID/GID,
+which may be invalid when <code>allow-idmap</code> is enabled. A newly created
+replacement is removed if its ownership cannot be set.</p>
+<p>Source branch selection and path construction retain the same branch
+snapshot, even when the branch list is updated at runtime.</p>
 <p><strong>NOTE:</strong> It is possible that some applications check the file they
 link. In those cases, it is possible it will error or complain.</p>
 
