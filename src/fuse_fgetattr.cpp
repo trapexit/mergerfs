@@ -27,13 +27,18 @@
 
 #include "fuse.h"
 
+#include <mutex>
+#include <shared_mutex>
+
 
 static
 int
-_fgetattr(const FileInfo  *fi_,
+_fgetattr(FileInfo        *fi_,
           struct stat     *st_)
 {
   int rv;
+  // moveonenospc may change fd and branch, see fuse_write.cpp
+  std::shared_lock<std::shared_mutex> lk(fi_->mutex);
 
   rv = fs::fstat(fi_->fd,st_);
   if(rv < 0)

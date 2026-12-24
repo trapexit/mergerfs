@@ -65,7 +65,8 @@ _movefile_and_open(const Policy::Create &createFunc_,
                    const Branches::Ptr  &branches_,
                    const fs::path       &branchpath_,
                    const fs::path       &fusepath_,
-                   int                   origfd_)
+                   int                   origfd_,
+                   Branch               *newbranch_)
 {
   int rv;
   int dstfd_flags;
@@ -116,6 +117,8 @@ _movefile_and_open(const Policy::Create &createFunc_,
 
   fs::unlink(src_filepath);
 
+  *newbranch_ = *dst_branch[0];
+
   return rv;
 }
 
@@ -124,13 +127,15 @@ fs::movefile_and_open(const Policy::Create &policy_,
                       const Branches::Ptr  &branches_,
                       const fs::path       &branchpath_,
                       const fs::path       &fusepath_,
-                      const int             origfd_)
+                      const int             origfd_,
+                      Branch               *newbranch_)
 {
   return ::_movefile_and_open(policy_,
                               branches_,
                               branchpath_,
                               fusepath_,
-                              origfd_);
+                              origfd_,
+                              newbranch_);
 }
 
 int
@@ -138,11 +143,13 @@ fs::movefile_and_open_as_root(const Policy::Create &policy_,
                               const Branches::Ptr  &branches_,
                               const fs::path       &branchpath_,
                               const fs::path       &fusepath_,
-                              const int             origfd_)
+                              const int             origfd_,
+                              Branch               *newbranch_)
 {
   return fs::movefile_and_open(policy_,
                                branches_,
                                branchpath_,
                                fusepath_,
-                               origfd_);
+                               origfd_,
+                               newbranch_);
 }

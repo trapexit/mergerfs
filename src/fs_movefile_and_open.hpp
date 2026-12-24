@@ -32,12 +32,14 @@ namespace fs
                     const Branches::Ptr  &branches_,
                     const fs::path       &branchpath,
                     const fs::path       &fusepath,
-                    const int             origfd);
+                    const int             origfd,
+                    Branch               *newbranch);
 
   int
   movefile_and_open_as_root(const Policy::Create &policy,
                             const Branches::Ptr  &branches_,
                             const fs::path       &branchpath,
                             const fs::path       &fusepath,
-                            int                   origfd);
+                            int                   origfd,
+                            Branch               *newbranch);
 }
