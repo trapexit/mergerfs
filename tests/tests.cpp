@@ -5,7 +5,9 @@
 #include "fs_copyfile.hpp"
 #include "fs_inode.hpp"
 #include "from_string.hpp"
+#include "fuse_kernel.h"
 #include "fuse_link.hpp"
+#include "fuse_msgbuf.hpp"
 #include "fuse_rename.hpp"
 #include "fuse_symlink.hpp"
 #include "hashset.hpp"
@@ -30,6 +32,7 @@
 #include <optional>
 #include <sstream>
 #include <thread>
+#include <vector>
 
 #include <errno.h>
 #include <sys/stat.h>
@@ -4251,6 +4254,41 @@ test_clonepath_modes()
   std::filesystem::remove_all(root);
 }
 
+void
+test_msgbuf_payload_page_aligned()
+{
+  // The payload of a FUSE read / write request is passed as is to
+  // pread / pwrite on the branch; keep it page aligned so O_DIRECT
+  // works on devices with strict DMA alignment.
+  const uintptr_t pagesize = msgbuf_get_pagesize();
+  std::vector<fuse_msgbuf_t*> msgbufs;
+
+  for(int i = 0; i < 8; i++)
+    {
+      fuse_msgbuf_t *msgbuf;
+      uintptr_t payload;
+
+      msgbuf = msgbuf_alloc_page_aligned();
+      TEST_ASSERT(msgbuf != nullptr);
+      msgbufs.push_back(msgbuf);
+      payload = (uintptr_t)msgbuf->mem;
+      TEST_CHECK(payload % pagesize == 0);
+      TEST_MSG("read buffer at %p", (void*)payload);
+
+      msgbuf = msgbuf_alloc();
+      TEST_ASSERT(msgbuf != nullptr);
+      msgbufs.push_back(msgbuf);
+      payload = ((uintptr_t)msgbuf->mem +
+                 sizeof(struct fuse_in_header) +
+                 sizeof(struct fuse_write_in));
+      TEST_CHECK(payload % pagesize == 0);
+      TEST_MSG("write payload at %p", (void*)payload);
+    }
+
+  for(auto msgbuf : msgbufs)
+    msgbuf_free(msgbuf);
+}
+
 TEST_LIST =
   {
    {"nop",test_nop},
@@ -4447,5 +4485,6 @@ TEST_LIST =
    {"tp_heavy_enqueue_task_mixed_outcomes",test_tp_heavy_enqueue_task_mixed_outcomes},
    {"tp_heavy_add_remove_churn_under_enqueue",test_tp_heavy_add_remove_churn_under_enqueue},
    {"clonepath_modes",test_clonepath_modes},
+   {"msgbuf_payload_page_aligned",test_msgbuf_payload_page_aligned},
    {NULL,NULL}
   };
