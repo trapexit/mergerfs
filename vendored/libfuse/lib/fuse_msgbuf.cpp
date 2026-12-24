@@ -24,6 +24,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <cassert>
 #include <cstdlib>
 
@@ -55,11 +56,16 @@ _constructor()
 
 struct PageAlignedAllocator
 {
+  // ObjPool passes alignof(fuse_msgbuf_t). The msgbuf_alloc*()
+  // setup functions put the read / write payload at the start of the
+  // second page, which is only page aligned if the allocation is.
+  // O_DIRECT on a branch fails with EINVAL when the payload does not
+  // meet the device's DMA alignment (511 bytes on many devices).
   void*
   allocate(size_t size_, size_t align_)
   {
     void *buf = nullptr;
-    int rv = posix_memalign(&buf, align_, size_);
+    int rv = posix_memalign(&buf, std::max<size_t>(align_, g_pagesize), size_);
     return (rv == 0) ? buf : nullptr;
   }
 
