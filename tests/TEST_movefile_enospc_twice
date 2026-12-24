@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+
+import errno
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from posix_parity import fail
+from posix_parity import find_fusermount
+from posix_parity import find_mergerfs
+from posix_parity import mount_mergerfs
+from posix_parity import unmount_mergerfs
+
+
+SKIP = 77
+
+
+def fill(path, leave):
+    stat = os.statvfs(path)
+    available = stat.f_bavail * stat.f_frsize
+    with open(os.path.join(path, "filler"), "wb") as stream:
+        stream.write(b"F" * (available - leave))
+
+
+def write_all(fd, data):
+    while data:
+        data = data[os.write(fd, data):]
+
+
+def test_move_twice(cache_files):
+    with tempfile.TemporaryDirectory(prefix="mergerfs-enospc-") as root:
+        first, second, third, pool = [os.path.join(root, name) for name in ("first", "second", "third", "pool")]
+        for directory in (first, second, third, pool):
+            os.mkdir(directory)
+
+        mounted = []
+        try:
+            for directory in (first, second):
+                result = subprocess.run(
+                    ["mount", "-t", "tmpfs", "-o", "size=1m", "tmpfs", directory],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                )
+                if result.returncode:
+                    print(f"constrained tmpfs unavailable: {result.stderr.decode(errors='replace')}", end="")
+                    return SKIP
+                mounted.append(directory)
+
+            block_size = os.statvfs(first).f_frsize
+            initial = b"initial\n" * (block_size // 8)
+            with open(os.path.join(first, "target"), "wb") as stream:
+                stream.write(initial)
+            # first: one free block; second: 64 free blocks; third: plenty.
+            # With minfreespace=16 blocks the first branch never qualifies
+            # as a destination, and lfs picks the second branch before the
+            # third. So the file has to move first -> second -> third.
+            fill(first, block_size)
+            fill(second, 64 * block_size)
+
+            mount_mergerfs(
+                [first, second, third], pool,
+                f"minfreespace={16 * block_size // 1024}K,cache.files={cache_files},"
+                "cache.writeback=false,moveonenospc=lfs",
+            )
+            mounted.append(pool)
+
+            chunk = bytes(range(256)) * (block_size // 16)
+            payload = chunk * 32
+            fd = os.open(os.path.join(pool, "target"), os.O_WRONLY | os.O_APPEND)
+            try:
+                for offset in range(0, len(payload), len(chunk)):
+                    try:
+                        write_all(fd, payload[offset:offset + len(chunk)])
+                    except OSError as exc:
+                        where = [name for name, path in (("first", first), ("second", second), ("third", third))
+                                 if os.path.exists(os.path.join(path, "target"))]
+                        return fail(f"cache.files={cache_files}: write at {len(initial) + offset} failed with "
+                                    f"{errno.errorcode.get(exc.errno, exc.errno)}; file is on {where}")
+            finally:
+                os.close(fd)
+
+            for name, path in (("first", first), ("second", second)):
+                if os.path.exists(os.path.join(path, "target")):
+                    return fail(f"cache.files={cache_files}: file still on the {name} branch")
+            with open(os.path.join(third, "target"), "rb") as stream:
+                actual = stream.read()
+            expected = initial + payload
+            if actual != expected:
+                return fail(f"cache.files={cache_files}: relocated file corrupted: "
+                            f"expected {len(expected)} bytes, got {len(actual)}")
+            with open(os.path.join(pool, "target"), "rb") as stream:
+                if stream.read() != expected:
+                    return fail(f"cache.files={cache_files}: relocated file differs through the pool")
+            return 0
+        finally:
+            if pool in mounted:
+                unmount_mergerfs(pool)
+            for directory in (first, second):
+                if directory in mounted:
+                    subprocess.run(["umount", directory], check=True)
+
+
+def main():
+    if len(sys.argv) == 2 and sys.argv[1] == "--isolated":
+        for cache_files in ("off", "full"):
+            rv = test_move_twice(cache_files)
+            if rv:
+                return rv
+        return 0
+
+    if find_mergerfs() is None or find_fusermount() is None:
+        print("mergerfs or fusermount unavailable", end="")
+        return SKIP
+    if any(shutil.which(tool) is None for tool in ("unshare", "mount", "umount")):
+        print("unshare/mount/umount unavailable", end="")
+        return SKIP
+
+    # Limit disk usage inside a private namespace, including for non-root runs.
+    namespace = ["unshare", "-Urnm"]
+    probe = subprocess.run(namespace + ["true"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if probe.returncode:
+        print("private user/mount namespaces unavailable", end="")
+        return SKIP
+    return subprocess.run(namespace + [sys.executable, os.path.realpath(__file__), "--isolated"]).returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

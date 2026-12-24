@@ -55,6 +55,7 @@ _move_and_pwrite(const char   *buf_,
 {
   int err;
   ssize_t rv;
+  Branch newbranch;
 
   if(cfg.moveonenospc.enabled == false)
     return err_;
@@ -63,7 +64,8 @@ _move_and_pwrite(const char   *buf_,
                                      cfg.branches,
                                      fi_->branch.path,
                                      fi_->fusepath,
-                                     fi_->fd);
+                                     fi_->fd,
+                                     &newbranch);
   if(rv < 0)
     return err_;
 
@@ -71,6 +73,10 @@ _move_and_pwrite(const char   *buf_,
   fs::close(rv);
   if(err < 0)
     return err_;
+
+  // The file now lives on `newbranch`. Without this a later ENOSPC
+  // would try to move it again from the branch it already left.
+  fi_->branch = newbranch;
 
   return fs::pwrite(fi_->fd,buf_,count_,offset_);
 }
@@ -86,6 +92,7 @@ _move_and_pwriten(char const    *buf_,
 {
   int err;
   ssize_t rv;
+  Branch newbranch;
 
   if(cfg.moveonenospc.enabled == false)
     return err_;
@@ -94,7 +101,8 @@ _move_and_pwriten(char const    *buf_,
                                      cfg.branches,
                                      fi_->branch.path,
                                      fi_->fusepath,
-                                     fi_->fd);
+                                     fi_->fd,
+                                     &newbranch);
   if(rv < 0)
     return err_;
 
@@ -102,6 +110,10 @@ _move_and_pwriten(char const    *buf_,
   fs::close(rv);
   if(err < 0)
     return err_;
+
+  // The file now lives on `newbranch`. Without this a later ENOSPC
+  // would try to move it again from the branch it already left.
+  fi_->branch = newbranch;
 
   rv = fs::pwriten(fi_->fd,
                    buf_ + written_,

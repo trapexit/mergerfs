@@ -34,6 +34,7 @@
 
 #include "fuse.h"
 
+#include <shared_mutex>
 #include <string>
 
 
@@ -212,12 +213,14 @@ _statx(const fs::path    &fusepath_,
 
 static
 int
-_statx(const FileInfo    *fi_,
+_statx(FileInfo          *fi_,
        const uint32_t     flags_,
        const uint32_t     mask_,
        struct fuse_statx *st_)
 {
   int rv;
+  // moveonenospc may change fd and branch, see fuse_write.cpp
+  std::shared_lock<std::shared_mutex> lk(fi_->mutex);
 
   rv = fs::statx(fi_->fd,
                  "",

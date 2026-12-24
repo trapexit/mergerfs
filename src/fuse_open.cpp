@@ -108,6 +108,7 @@
 #include <sched.h>
 
 #include <set>
+#include <shared_mutex>
 #include <string>
 #include <vector>
 
@@ -387,10 +388,14 @@ _open(const fuse_req_ctx_t *ctx_,
       // If the file is already open...
       if(fi)
         {
-          rv = ::_open_fd(fi->fd,
-                          &fi->branch,
-                          fusepath_,
-                          ffi_);
+          {
+            // moveonenospc may change fd and branch, see fuse_write.cpp
+            std::shared_lock<std::shared_mutex> lk(fi->mutex);
+            rv = ::_open_fd(fi->fd,
+                            &fi->branch,
+                            fusepath_,
+                            ffi_);
+          }
 
           // If we fail to reopen the already open file we need to
           // treat it similarly to fuse_release. Since we increased
