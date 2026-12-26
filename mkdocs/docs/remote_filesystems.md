@@ -171,7 +171,7 @@ There are no known issues using sshfs with mergerfs. You may want to
 use the following arguments to improve performance but your millage
 may vary.
 
-* `-o Ciphers=arcfour`
+* `-o Ciphers=aes128-gcm@openssh.com`
 * `-o Compression=no`
 
 More info can be found
