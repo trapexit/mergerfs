@@ -117,7 +117,9 @@ lead to new remote mounts hanging till `exportfs` is run again.
 thing to do is set each mergerfs export `fsid` to some random
 value. An easy way to generate a random value is to use the command
 line tool `uuid` or `uuidgen` or through a website such as
-[uuidgenerator.net](https://www.uuidgenerator.net/).
+[uuidgenerator.net](https://www.uuidgenerator.net/) or
+[aarrange.com](https://aarrange.com/uuid-generator), which shows a new
+random UUID when it opens.
 
 `no_root_squash` is not *technically* required but suggested. If NFS
 is root squashing then any request that an app running as root makes
@@ -171,7 +173,7 @@ There are no known issues using sshfs with mergerfs. You may want to
 use the following arguments to improve performance but your millage
 may vary.
 
-* `-o Ciphers=arcfour`
+* `-o Ciphers=aes128-gcm@openssh.com`
 * `-o Compression=no`
 
 More info can be found
