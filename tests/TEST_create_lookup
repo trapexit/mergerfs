@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+
+# CREATE takes a provisional lookup before calling the filesystem. If
+# it survives a successful create, unlink drops the name but FORGET
+# leaves the node in the ID table. Count nodes rather than RSS, since
+# the allocator can keep freed memory.
+
+import os
+import time
+
+from posix_parity import fail
+from posix_parity import mergerfs_mount
+
+
+def check_nodes(mount):
+    control = os.path.join(mount, ".mergerfs")
+    pid = int(os.getxattr(control, "user.mergerfs.pid"))
+    report = f"/tmp/mergerfs.{pid}.info"
+
+    # Reserve our own report before enabling the minute-based dump.
+    with open(report, "x+") as stream:
+        try:
+            os.setxattr(control, "user.mergerfs.debug", b"true")
+            deadline = time.monotonic() + 70
+            while time.monotonic() < deadline:
+                stream.seek(0)
+                data = stream.read()
+                if "\n\n" in data:
+                    break
+                time.sleep(0.25)
+            else:
+                return fail("timed out waiting for mergerfs node counts")
+        finally:
+            try:
+                os.setxattr(control, "user.mergerfs.debug", b"false")
+            finally:
+                os.unlink(report)
+
+    stats = dict(line.split(": ", 1) for line in data.splitlines() if ": " in line)
+    ids = int(stats["node id_table usage"])
+    names = int(stats["node name_table usage"])
+    # Only the root has an ID without a name in this otherwise idle pool.
+    if ids != names + 1:
+        return fail(f"after create/unlink: id_table={ids}, name_table={names}")
+    return 0
+
+
+def main():
+    try:
+        with mergerfs_mount(num_branches=1, options="minfreespace=0") as (mount, _):
+            for i in range(1024):
+                path = os.path.join(mount, str(i))
+                with open(path, "xb"):
+                    pass
+                os.unlink(path)
+            return check_nodes(mount)
+    except RuntimeError as exc:
+        print(str(exc), end="")
+        return 77
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

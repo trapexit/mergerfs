@@ -2214,6 +2214,10 @@ fuse_lib_create(fuse_req_t            *req_,
       free_path_and_inc_open(hdr_->nodeid,fusepath,e.ino,true);
       fusepath = NULL;
 
+      // lookup_path() acquired the lookup for the kernel. Drop the
+      // provisional lookup taken by find_node() for passthrough.
+      forget_node(new_nodeid,1);
+
       if(fuse_reply_create(req_,&e,&ffi) == -ENOENT)
         {
           /* The open syscall was interrupted,so it
@@ -3043,6 +3047,10 @@ fuse_lib_tmpfile(fuse_req_t                  *req_,
     {
       free_path_and_inc_open(hdr_->nodeid,fusepath,e.ino,true);
       fusepath = NULL;
+
+      // lookup_path() acquired the lookup for the kernel. Drop the
+      // provisional lookup taken by find_node() for passthrough.
+      forget_node(new_nodeid,1);
 
       if(fuse_reply_create(req_,&e,&ffi) == -ENOENT)
         {
