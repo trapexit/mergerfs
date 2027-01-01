@@ -360,6 +360,19 @@ _open(const fuse_req_ctx_t *ctx_,
     ::_tweak_flags_cache_writeback(&ffi_->flags);
   ffi_->noflush = !::_calculate_flush(cfg.flushonclose,ffi_->flags);
 
+  // Only publish a backing ID owned by the winning entry. A failed
+  // insertion closes its provisional ID before retrying.
+  const auto finish_open = [ffi_](int id_)
+    {
+      if(fuse_backing_id_is_valid(id_))
+        {
+          ffi_->backing_id  = id_;
+          ffi_->passthrough = true;
+          ffi_->keep_cache  = false;
+        }
+      return 0;
+    };
+
   for(int i = 0; i < MAX_OPEN_RETRIES; i++)
     {
       FileInfo *fi = nullptr;
@@ -404,22 +417,10 @@ _open(const fuse_req_ctx_t *ctx_,
               return rv;
             }
 
-          switch(_(cfg.passthrough_io,ffi_->flags))
-            {
-            case _(PassthroughIO::ENUM::RO,O_RDONLY):
-            case _(PassthroughIO::ENUM::WO,O_WRONLY):
-            case _(PassthroughIO::ENUM::RW,O_RDONLY):
-            case _(PassthroughIO::ENUM::RW,O_WRONLY):
-            case _(PassthroughIO::ENUM::RW,O_RDWR):
-              if(not fuse_backing_id_is_valid(backing_id))
-                return 0;
-              ffi_->backing_id  = backing_id;
-              ffi_->passthrough = true;
-              ffi_->keep_cache  = false;
-              return 0;
-            }
-
-          return 0;
+          // Passthrough is an inode-wide decision until the final close.
+          // Reapplying the first-open access filter here can make the
+          // kernel reject an overlapping open with EIO.
+          return finish_open(backing_id);
         }
 
       // Was not open, do first open, try to insert, if someone beat us
@@ -445,12 +446,6 @@ _open(const fuse_req_ctx_t *ctx_,
         case _(PassthroughIO::ENUM::RW,O_WRONLY):
         case _(PassthroughIO::ENUM::RW,O_RDWR):
           backing_id = FUSE::passthrough_open(fi->fd);
-          if(fuse_backing_id_is_valid(backing_id))
-            {
-              ffi_->backing_id  = backing_id;
-              ffi_->passthrough = true;
-              ffi_->keep_cache  = false;
-            }
           break;
         default:
           break;
@@ -460,7 +455,7 @@ _open(const fuse_req_ctx_t *ctx_,
                                      backing_id,
                                      fi);
       if(inserted)
-        return 0;
+        return finish_open(backing_id);
 
       // Failed to insert because another thread beat us to
       // it. Cleanup the resources and try it all again.
