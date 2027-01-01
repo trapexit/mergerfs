@@ -1,13 +1,73 @@
 #!/usr/bin/env python3
 
-import tempfile
 import os
 import sys
+import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+
+def test_mixed_opens(mergerfs_mount):
+    from posix_parity import mergerfs_get_option
+
+    for policy, first, second in (("ro", "rb", "ab"), ("wo", "ab", "rb"),
+                                   ("ro", "rb", "r+b"), ("wo", "ab", "r+b"),
+                                   ("ro", "ab", "rb"), ("wo", "rb", "ab")):
+        options = f"cache.files=auto-full,passthrough.io={policy},minfreespace=0"
+        with mergerfs_mount(options=options) as (mount, branches):
+            effective = mergerfs_get_option(mount, "passthrough.io")
+            if effective == "off":
+                print("SKIP mixed opens: kernel passthrough unavailable")
+                return
+            if effective != policy:
+                raise AssertionError(f"expected {policy}, got {effective}")
+            path = os.path.join(mount, "mixed")
+            with open(os.path.join(branches[0], "mixed"), "wb") as f:
+                f.write(b"abc")
+            with open(path, first, buffering=0) as a, open(path, second, buffering=0) as b:
+                writer, reader = (a, b) if first == "ab" else (b, a)
+                writer.seek(0, os.SEEK_END)
+                writer.write(b"X")
+                os.fsync(writer.fileno())
+                if os.pread(reader.fileno(), 4, 0) != b"abcX":
+                    raise AssertionError(f"{policy}: stale read after mixed open")
+
+            if second != "r+b":
+                continue
+
+            def race(mode):
+                barrier.wait(timeout=5)
+                with open(target, mode, buffering=0) as handle:
+                    barrier.wait(timeout=5)
+                    if mode == "ab":
+                        handle.write(b"X")
+                        os.fsync(handle.fileno())
+                    barrier.wait(timeout=5)
+                    if mode == "rb" and handle.read() != b"abcX":
+                        raise AssertionError(f"{policy}: concurrent open mismatch")
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                for i in range(100):
+                    barrier = threading.Barrier(2)
+                    target = os.path.join(mount, f"race-{i}")
+                    with open(os.path.join(branches[0], f"race-{i}"), "wb") as f:
+                        f.write(b"abc")
+                    futures = [pool.submit(race, mode) for mode in ("rb", "ab")]
+                    # Report the original I/O failure, not a peer's barrier
+                    # timeout (BrokenBarrierError is a RuntimeError).
+                    errors = [future.exception() for future in futures]
+                    for error in errors:
+                        if error is not None and not isinstance(error, threading.BrokenBarrierError):
+                            raise AssertionError(f"{policy}: concurrent open failed") from error
+                    if any(errors):
+                        raise AssertionError(f"{policy}: concurrent open timed out")
 
 
 def main():
     try:
         from posix_parity import mergerfs_mount
+        if os.geteuid() == 0 and sys.platform.startswith("linux"):
+            test_mixed_opens(mergerfs_mount)
         with mergerfs_mount() as (mount, _):
             (fd, filepath) = tempfile.mkstemp(dir=mount)
 

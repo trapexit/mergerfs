@@ -70,7 +70,11 @@ feature.
 **NOTE:** If a file has been opened and `passthrough.io` enabled,
 while that file is open, if another open request is made `mergerfs`
 must also enable `passthrough.io` for the second open request. This is
-a limitation of how the passthrough feature works.
+a limitation of how the passthrough feature works. The access mode
+filter applies to the first open. For example, with `ro`, a writer
+opening a file while a passthrough reader holds it will also use
+passthrough, so its writes cannot trigger `moveonenospc`. If the
+writer opens first in this example, neither handle uses passthrough.
 
 **NOTE:** In order to add `passthrough.io` feature to `mergerfs` it
 was necessary to remove the "feature" where mergerfs could open the
